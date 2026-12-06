@@ -232,6 +232,7 @@ fun SettingsScreen(
                 wakeSettings = wakeSettings,
                 wakeUi = wakeUi,
                 voiceSettings = voiceSettings,
+                hearthdSettings = hearthdSettings,
                 locked = locked,
                 onWakeEnabledChange = { scope.launch { settingsRepo.setWakeEnabled(it) } },
                 onWakeModelChange = { scope.launch { settingsRepo.setWakeModel(it) } },
@@ -392,11 +393,12 @@ private fun DisplayPane(
             Text(stringResource(R.string.dashboard_refresh_now))
         }
 
-        // ── Light control (hearthd) ───────────────────────────────────────
+        // ── hearthd ───────────────────────────────────────────────────────
         // The dashboard's /state feeds light state into the UI; this is the
-        // separate write path — where to send toggle/brightness commands.
+        // separate write path — where to send toggle/brightness commands, and
+        // where voice requests are transcribed.
         Spacer(Modifier.height(40.dp))
-        SectionHeading(stringResource(R.string.settings_light_control))
+        SectionHeading(stringResource(R.string.settings_hearthd))
 
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.weight(1f)) {
@@ -704,9 +706,9 @@ private fun UpdatesPane(
 }
 
 /**
- * The Assistant section: one scrolling pane with a permanent "Wake word"
- * subsection on top and the Alpha "Home Assistant" voice integration below it.
- * They're grouped because the wake word is what triggers a voice request.
+ * The Assistant section: one scrolling pane with the wake word on top, then
+ * voice, then the Home Assistant that answers voice requests. They're grouped
+ * because the wake word is what triggers a voice request.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -714,6 +716,7 @@ private fun AssistantPane(
     wakeSettings: WakeWordSettings,
     wakeUi: WakeWordUiState,
     voiceSettings: VoiceSettings,
+    hearthdSettings: HearthdSettings,
     locked: Boolean,
     onWakeEnabledChange: (Boolean) -> Unit,
     onWakeModelChange: (WakeWordModel) -> Unit,
@@ -821,21 +824,17 @@ private fun AssistantPane(
             )
         }
 
-        // ── Home Assistant (Alpha) ────────────────────────────────────────
+        // ── Voice ─────────────────────────────────────────────────────────
         Spacer(Modifier.height(40.dp))
-        SectionHeading("🏠  Home Assistant (Alpha)")
-        Text(
-            "This behaviour is likely to be removed in a future release.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Spacer(Modifier.height(20.dp))
+        SectionHeading("💬  Voice")
 
         // Opt-in toggle.
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Voice assistant", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Off by default. Uses the wake word above to start each request.",
+                    "Off by default. After the wake word, hearthd transcribes the request " +
+                        "and Home Assistant answers it.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -849,7 +848,23 @@ private fun AssistantPane(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        Spacer(Modifier.height(24.dp))
+        if (voiceSettings.enabled && !hearthdSettings.configured) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Voice needs a hearthd server. Set the hearthd URL under Display.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        // ── Home Assistant ────────────────────────────────────────────────
+        Spacer(Modifier.height(40.dp))
+        SectionHeading("🏠  Home Assistant")
+        Text(
+            "Acts on each transcribed request and speaks the reply.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(20.dp))
 
         // Home Assistant location.
         OutlinedTextField(

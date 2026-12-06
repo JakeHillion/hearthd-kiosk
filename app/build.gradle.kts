@@ -86,8 +86,8 @@ dependencies {
     // NDK is needed at build time (see flake.nix).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.29.0")
 
-    // WebSocket + HTTP client for the Home Assistant voice pipeline (Alpha),
-    // and the transport Coil loads photo-frame images over (below).
+    // WebSocket + HTTP client for voice (hearthd and Home Assistant), and the
+    // transport Coil loads photo-frame images over (below).
     implementation("com.squareup.okhttp3:okhttp:5.4.0")
 
     // Image loading for the photo-frame screensaver. coil-network-okhttp adds

@@ -16,7 +16,9 @@ import dev.hearthd.android.kiosk.KioskApp
 import dev.hearthd.android.kiosk.MainActivity
 import dev.hearthd.android.kiosk.R
 import dev.hearthd.android.kiosk.screen.ScreenWaker
+import dev.hearthd.android.kiosk.voice.HearthdVoiceClient
 import dev.hearthd.android.kiosk.voice.HomeAssistantAssist
+import dev.hearthd.android.kiosk.voice.VoiceTurn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -155,15 +158,18 @@ class KioskService : Service() {
     }
 
     /**
-     * The wake-word detector, which owns the microphone, so that it keeps
+     * The wake-word detector, which runs the microphone, so that it keeps
      * listening while the panel is dark.
      *
      * collectLatest cancels the listening session (releasing the mic) the
-     * instant settings or the permission change.
+     * instant settings or the permission change. Every setting is stored
+     * together and re-read on any edit, so only a real change may get through:
+     * a restart reloads the model.
      */
     private fun runWakeWord() {
         scope.launch {
             combine(app.settings.wakeWord, app.micPermission) { s, granted -> s to granted }
+                .distinctUntilChanged()
                 .collectLatest { (s, granted) ->
                     when {
                         !s.enabled -> app.wakeWord.markDisabled()
@@ -175,19 +181,23 @@ class KioskService : Service() {
     }
 
     /**
-     * Voice (Alpha): when enabled and configured, a wake-word detection starts a
-     * Home Assistant turn, streaming the mic frames the detector publishes.
-     * collectLatest rebuilds the assistant when the HA settings change.
+     * Voice: when enabled and both servers are configured, a wake-word
+     * detection starts a turn. hearthd transcribes the microphone's audio and
+     * Home Assistant answers. collectLatest rebuilds the clients when either
+     * server's settings change.
      */
     private fun runVoice() {
         scope.launch {
-            app.settings.voice.collectLatest { v ->
-                if (!v.enabled || !v.configured) return@collectLatest
-                val assistant = HomeAssistantAssist(v.baseUrl, v.pipelineId)
-                app.wakeWord.events.collect {
-                    app.voice.startTurn(scope, assistant, app.wakeWord.audioFrames)
+            combine(app.settings.voice, app.settings.hearthd) { v, h -> v to h }
+                .distinctUntilChanged()
+                .collectLatest { (v, h) ->
+                    if (!v.enabled || !v.configured || !h.configured) return@collectLatest
+                    val hearthd = HearthdVoiceClient(h.baseUrl)
+                    val assistant = HomeAssistantAssist(v.baseUrl, v.pipelineId)
+                    app.wakeWord.events.collect {
+                        app.voice.startTurn(scope, VoiceTurn(hearthd, assistant), app.microphone.stream())
+                    }
                 }
-            }
         }
     }
 

@@ -4,7 +4,6 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -16,30 +15,24 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 /**
- * Drives a Home Assistant Assist pipeline over its WebSocket API. Wake word is
- * already detected on-device, so the run starts at the `stt` stage — audio only
- * leaves the device after the wake word fires (saving the bandwidth of streaming
- * 24/7). HA owns STT → intent → TTS; we stream mic frames up and play the
- * returned speech back.
+ * Hands a transcribed request to a Home Assistant Assist pipeline over its
+ * WebSocket API. hearthd has already turned the speech into text, so the run
+ * starts at the `intent` stage; Home Assistant acts on the request and
+ * synthesises the reply, which is played back here.
  *
- * Flow of one turn (see [runTurn]): connect → auth handshake →
- * `assist_pipeline/run` → on `stt-start` stream binary audio frames → HA's VAD
- * ends the utterance (`stt-vad-end`) → `stt-end` transcript → `intent-end`
- * reply → `tts-end` audio URL, which we play. Each HA event maps to a
- * [VoiceEvent]. This whole class is HA-specific and sits behind [VoiceAssistant]
- * so it can be swapped for a hearthd-native backend later.
+ * Flow of one request (see [respond]): connect → auth handshake →
+ * `assist_pipeline/run` → `intent-end` reply → `tts-end` audio URL, which we
+ * play. Each HA event maps to a [VoiceEvent].
  */
 class HomeAssistantAssist(
     baseUrl: String,
     private val pipelineId: String?,
-) : VoiceAssistant {
+) {
 
     private val base = baseUrl.trimEnd('/')
 
@@ -54,7 +47,8 @@ class HomeAssistantAssist(
 
     private val auth = HomeAssistantAuth(client, base)
 
-    override fun runTurn(audio: Flow<ShortArray>): Flow<VoiceEvent> = callbackFlow {
+    /** Run the pipeline on [request], the text of what was said. */
+    fun respond(request: String): Flow<VoiceEvent> = callbackFlow {
         // Capture the producer: the WebSocket callbacks run on OkHttp threads
         // where this scope is not an implicit receiver.
         val producer = this
@@ -67,8 +61,6 @@ class HomeAssistantAssist(
             return@callbackFlow
         }
 
-        var audioJob: Job? = null
-        var handlerId = 0
         var ttsStarted = false
 
         val listener = object : WebSocketListener() {
@@ -78,7 +70,7 @@ class HomeAssistantAssist(
                     "auth_required" ->
                         webSocket.send(JSONObject().put("type", "auth").put("access_token", token).toString())
                     "auth_ok" ->
-                        webSocket.send(runCommand())
+                        webSocket.send(runCommand(request))
                     "auth_invalid" -> {
                         producer.trySend(VoiceEvent.Failed("Home Assistant rejected the token"))
                         producer.close()
@@ -89,28 +81,13 @@ class HomeAssistantAssist(
                             producer.trySend(VoiceEvent.Failed(err))
                             producer.close()
                         }
-                    "event" -> handleEvent(webSocket, msg.optJSONObject("event") ?: JSONObject())
+                    "event" -> handleEvent(msg.optJSONObject("event") ?: JSONObject())
                 }
             }
 
-            private fun handleEvent(webSocket: WebSocket, event: JSONObject) {
+            private fun handleEvent(event: JSONObject) {
                 val data = event.optJSONObject("data") ?: JSONObject()
                 when (event.optString("type")) {
-                    "run-start" ->
-                        handlerId = data.optJSONObject("runner_data")?.optInt("stt_binary_handler_id") ?: 0
-                    "stt-start" -> {
-                        producer.trySend(VoiceEvent.Listening)
-                        audioJob = producer.launch(Dispatchers.Default) {
-                            streamAudio(webSocket, handlerId, audio)
-                        }
-                    }
-                    "stt-vad-end" -> {
-                        // Speech ended: stop streaming and tell HA we're done sending.
-                        audioJob?.cancel()
-                        webSocket.send(endMarker(handlerId))
-                    }
-                    "stt-end" ->
-                        producer.trySend(VoiceEvent.Transcript(sttText(data), final = true))
                     "intent-start" ->
                         producer.trySend(VoiceEvent.Thinking)
                     "intent-end" ->
@@ -149,26 +126,19 @@ class HomeAssistantAssist(
         }
 
         val webSocket = client.newWebSocket(Request.Builder().url(wsUrl).build(), listener)
-        awaitClose {
-            audioJob?.cancel()
-            webSocket.cancel()
-        }
+        awaitClose { webSocket.cancel() }
     }
 
     /** The `assist_pipeline/run` command; id 1 is the only command we issue. */
-    private fun runCommand(): String {
+    private fun runCommand(text: String): String {
         val cmd = JSONObject()
             .put("id", 1)
             .put("type", "assist_pipeline/run")
-            .put("start_stage", "stt")
+            .put("start_stage", "intent")
             .put("end_stage", "tts")
-            .put("input", JSONObject().put("sample_rate", SAMPLE_RATE))
+            .put("input", JSONObject().put("text", text))
         if (!pipelineId.isNullOrBlank()) cmd.put("pipeline", pipelineId)
         return cmd.toString()
-    }
-
-    private suspend fun streamAudio(ws: WebSocket, handlerId: Int, audio: Flow<ShortArray>) {
-        audio.collect { frame -> ws.send(frame.toWsBytes(handlerId)) }
     }
 
     /** Play the TTS audio and suspend until it finishes (or errors). */
@@ -201,9 +171,6 @@ class HomeAssistantAssist(
         else -> base + url
     }
 
-    private fun sttText(data: JSONObject): String =
-        data.optJSONObject("stt_output")?.optString("text").orEmpty()
-
     private fun responseText(data: JSONObject): String =
         data.optJSONObject("intent_output")
             ?.optJSONObject("response")
@@ -211,22 +178,4 @@ class HomeAssistantAssist(
             ?.optJSONObject("plain")
             ?.optString("speech")
             .orEmpty()
-
-    private fun endMarker(handlerId: Int): ByteString = byteArrayOf(handlerId.toByte()).toByteString()
-
-    private fun ShortArray.toWsBytes(handlerId: Int): ByteString {
-        // 1-byte handler id, then little-endian 16-bit PCM.
-        val out = ByteArray(1 + size * 2)
-        out[0] = handlerId.toByte()
-        var j = 1
-        for (s in this) {
-            out[j++] = (s.toInt() and 0xFF).toByte()
-            out[j++] = ((s.toInt() shr 8) and 0xFF).toByte()
-        }
-        return out.toByteString()
-    }
-
-    private companion object {
-        const val SAMPLE_RATE = 16000
-    }
 }
