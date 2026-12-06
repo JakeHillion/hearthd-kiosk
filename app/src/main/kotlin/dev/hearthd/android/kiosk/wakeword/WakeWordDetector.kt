@@ -1,14 +1,8 @@
 package dev.hearthd.android.kiosk.wakeword
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
 import ai.onnxruntime.OrtEnvironment
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.currentCoroutineContext
+import dev.hearthd.android.kiosk.audio.Microphone
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -16,8 +10,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 
 enum class WakeWordStatus { DISABLED, NO_PERMISSION, STARTING, LISTENING, ERROR }
 
@@ -37,13 +29,16 @@ data class WakeWordDetection(
 )
 
 /**
- * Owns the microphone and the inference pipeline. Mirrors UpdateController: it
- * holds the UI state and does nothing — never touching the mic — until [run] is
- * called. [run] listens until its coroutine is cancelled (a settings or
- * permission change), so the caller gates it behind the opt-in and the runtime
- * permission.
+ * Owns the inference pipeline and drives the [Microphone]. Mirrors
+ * UpdateController: it holds the UI state and does nothing — never touching the
+ * mic — until [run] is called. [run] listens until its coroutine is cancelled (a
+ * settings or permission change), so the caller gates it behind the opt-in and
+ * the runtime permission.
  */
-class WakeWordDetector(private val appContext: Context) {
+class WakeWordDetector(
+    private val appContext: Context,
+    private val microphone: Microphone,
+) {
 
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
 
@@ -54,16 +49,6 @@ class WakeWordDetector(private val appContext: Context) {
     // buffer so a detection is never dropped if the collector is momentarily busy.
     private val _events = MutableSharedFlow<WakeWordDetection>(extraBufferCapacity = 4)
     val events: SharedFlow<WakeWordDetection> = _events.asSharedFlow()
-
-    // Every captured mic frame, published for the voice pipeline to stream after
-    // a detection. Hot and lossy (drops oldest under backpressure) so wake-word
-    // scoring is never held up by a slow consumer; nobody collects it unless a
-    // voice turn is running.
-    private val _audioFrames = MutableSharedFlow<ShortArray>(
-        extraBufferCapacity = 16,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
-    val audioFrames: SharedFlow<ShortArray> = _audioFrames.asSharedFlow()
 
     fun markDisabled() = _state.update { WakeWordUiState(status = WakeWordStatus.DISABLED) }
 
@@ -90,86 +75,36 @@ class WakeWordDetector(private val appContext: Context) {
         }
     }
 
-    @SuppressLint("MissingPermission") // Caller gates on the runtime grant; see KioskService.
     private suspend fun listen(
         pipeline: OnnxWakeWordPipeline,
         model: WakeWordModel,
         threshold: Float,
-    ) = withContext(Dispatchers.Default) {
-        val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL, ENCODING)
-        val record = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            SAMPLE_RATE,
-            CHANNEL,
-            ENCODING,
-            maxOf(minBuffer, CHUNK * 8),
-        )
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            record.release()
+    ) {
+        var lastFiredMs = 0L
+        microphone.capture { frame ->
+            val score = pipeline.process(frame)
+            val now = System.currentTimeMillis()
+            val fired = score >= threshold && now - lastFiredMs >= REFRACTORY_MS
+            if (fired) {
+                lastFiredMs = now
+                microphone.markWake()
+                _events.tryEmit(WakeWordDetection(model, score, now))
+            }
             _state.update {
-                WakeWordUiState(
-                    status = WakeWordStatus.ERROR,
+                it.copy(
+                    status = WakeWordStatus.LISTENING,
                     model = model,
-                    message = "Microphone unavailable",
+                    lastScore = score,
+                    lastDetectionEpochMs = if (fired) now else it.lastDetectionEpochMs,
                 )
             }
-            return@withContext
         }
-
-        try {
-            record.startRecording()
-            _state.update { WakeWordUiState(status = WakeWordStatus.LISTENING, model = model) }
-
-            val chunk = ShortArray(CHUNK)
-            var lastFiredMs = 0L
-            while (currentCoroutineContext().isActive) {
-                if (!readFully(record, chunk)) break // stopped or errored
-
-                // Publish a copy for the voice pipeline (chunk is reused below).
-                _audioFrames.tryEmit(chunk.copyOf())
-
-                val score = pipeline.process(chunk)
-                val now = System.currentTimeMillis()
-                val fired = score >= threshold && now - lastFiredMs >= REFRACTORY_MS
-                if (fired) {
-                    lastFiredMs = now
-                    _events.tryEmit(WakeWordDetection(model, score, now))
-                }
-                _state.update {
-                    it.copy(
-                        status = WakeWordStatus.LISTENING,
-                        model = model,
-                        lastScore = score,
-                        lastDetectionEpochMs = if (fired) now else it.lastDetectionEpochMs,
-                    )
-                }
-            }
-        } finally {
-            // Runs on cancellation too, so the mic is always released.
-            runCatching { record.stop() }
-            record.release()
-        }
-    }
-
-    /** Fill [out] with a full frame; false if the record stopped or errored. */
-    private fun readFully(record: AudioRecord, out: ShortArray): Boolean {
-        var offset = 0
-        while (offset < out.size) {
-            val n = record.read(out, offset, out.size - offset)
-            if (n <= 0) return false
-            offset += n
-        }
-        return true
     }
 
     private fun readAsset(name: String): ByteArray =
         appContext.assets.open(name).use { it.readBytes() }
 
     private companion object {
-        const val SAMPLE_RATE = 16000
-        const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
-        const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
-        const val CHUNK = 1280
         // One popup per utterance: ignore further hits for a beat after firing.
         const val REFRACTORY_MS = 2000L
     }

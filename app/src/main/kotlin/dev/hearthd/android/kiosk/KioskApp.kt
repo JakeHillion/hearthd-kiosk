@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import dev.hearthd.android.kiosk.audio.Microphone
 import dev.hearthd.android.kiosk.dashboard.DashboardController
 import dev.hearthd.android.kiosk.screen.ScreenPowerController
 import dev.hearthd.android.kiosk.settings.ManagedSettingsController
@@ -66,10 +67,13 @@ class KioskApp : Application() {
      */
     val volumeSync: SnapcastVolumeSync by lazy { SnapcastVolumeSync(this) }
 
-    /** The microphone and wake-word model, and the frames voice turns stream. */
-    val wakeWord: WakeWordDetector by lazy { WakeWordDetector(this) }
+    /** The microphone stream the wake word and voice turns both listen to. */
+    val microphone: Microphone by lazy { Microphone() }
 
-    /** The Home Assistant turn a detection starts, and the popup that shows it. */
+    /** The wake-word model, and the detections that start voice turns. */
+    val wakeWord: WakeWordDetector by lazy { WakeWordDetector(this, microphone) }
+
+    /** The voice turn a detection starts, and the popup that shows it. */
     val voice: VoiceController by lazy { VoiceController() }
 
     private val _micPermission by lazy { MutableStateFlow(hasMicPermission()) }

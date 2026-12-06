@@ -151,8 +151,8 @@ private const val POPUP_MILLIS = 4000L
 /**
  * The voice popup — a bottom sheet that rises when a turn starts and fills in as
  * it progresses (listening → transcript → reply), then dismisses itself. Live
- * audio feedback is the [Waveform] while listening; the transcript arrives whole
- * from Home Assistant when you stop speaking.
+ * audio feedback is the [Waveform] while listening, with the transcript filling
+ * in beneath it as hearthd recognises the words.
  */
 @Composable
 private fun BoxScope.VoiceSheet(ui: VoiceUiState, level: Float) {

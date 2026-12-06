@@ -44,10 +44,10 @@
     <string name="dashboard_enable_summary">Show a remote dashboard on the kiosk. Off by default; nothing is fetched until enabled and a URL is set.</string>
     <string name="dashboard_state_url">State URL</string>
     <string name="dashboard_refresh_now">Refresh now</string>
-    <string name="settings_light_control">Light control</string>
+    <string name="settings_hearthd">hearthd</string>
     <string name="hearthd_enable">Control lights via hearthd</string>
     <string name="hearthd_enable_summary">Let dashboard light widgets send toggle and brightness commands. Off by default; no commands are sent until enabled and a URL is set.</string>
-    <string name="hearthd_base_url">hearthd URL</string>
+    <string name="hearthd_base_url">hearthd URL (lights and voice)</string>
     <string name="settings_audio">Audio</string>
     <string name="snapcast_enable">Snapcast client</string>
     <string name="snapcast_enable_summary">Play synchronized multi-room audio from a Snapcast server. Off by default; nothing connects until enabled and a server is set.</string>

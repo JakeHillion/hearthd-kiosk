@@ -160,6 +160,8 @@ class MainActivity : ComponentActivity() {
                     } else {
                         val voiceSettings by settingsRepo.voice
                             .collectAsStateWithLifecycle(initialValue = VoiceSettings())
+                        val hearthd by settingsRepo.hearthd
+                            .collectAsStateWithLifecycle(initialValue = HearthdSettings())
                         CompositionLocalProvider(
                             LocalLightCommander provides lightCommander,
                             LocalNowPlaying provides nowPlaying,
@@ -169,7 +171,7 @@ class MainActivity : ComponentActivity() {
                                 detections = wakeWord.events,
                                 voiceUi = voice.ui,
                                 micLevel = voice.micLevel,
-                                voiceEngaged = voiceSettings.enabled && voiceSettings.configured,
+                                voiceEngaged = voiceSettings.enabled && voiceSettings.configured && hearthd.configured,
                                 dashboard = dashboard.state,
                                 onOpenSettings = { showSettings = true },
                             )
