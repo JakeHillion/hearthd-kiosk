@@ -19,10 +19,10 @@ let
 
   # NDK + its CMake toolchain file (sets CMAKE_SYSTEM_NAME=Android, which is what
   # snapcast's root CMakeLists keys off to take its Android branch). This NDK is
-  # r29 while the codec libs below come off the cross set's r27 toolchain; that's
+  # newer than the cross set's r27 toolchain the codec libs below come off; that's
   # fine, they're pure C and ABI-stable across NDK versions.
   ndkBundle = pkgs.androidenv.androidPkgs.ndk-bundle;
-  ndkVer = "29.0.14206865";
+  ndkVer = ndkBundle.version;
   ndkTool = "${ndkBundle}/libexec/android-sdk/ndk/${ndkVer}/toolchains/llvm/prebuilt/linux-x86_64";
   toolchain = "${ndkBundle}/libexec/android-sdk/ndk/${ndkVer}/build/cmake/android.toolchain.cmake";
 
