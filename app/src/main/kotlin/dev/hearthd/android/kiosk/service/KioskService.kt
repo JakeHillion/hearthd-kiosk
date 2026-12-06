@@ -23,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
@@ -163,12 +164,15 @@ class KioskService : Service() {
      */
     private fun runWakeWord() {
         scope.launch {
-            combine(app.settings.wakeWord, app.micPermission) { s, granted -> s to granted }
-                .collectLatest { (s, granted) ->
+            val acousticConfig = combine(app.settings.acoustic, app.settings.hearthd) { acoustic, hearthd ->
+                acoustic to if (acoustic.enabled) hearthd.baseUrl else ""
+            }
+            combine(app.settings.wakeWord, app.micPermission, acousticConfig, ::Triple)
+                .distinctUntilChanged().collectLatest { (s, granted, config) ->
                     when {
                         !s.enabled -> app.wakeWord.markDisabled()
                         !granted -> app.wakeWord.markNoPermission()
-                        else -> app.wakeWord.run(s.model, s.threshold)
+                        else -> app.wakeWord.run(s.model, s.threshold, config.first, config.second)
                     }
                 }
         }

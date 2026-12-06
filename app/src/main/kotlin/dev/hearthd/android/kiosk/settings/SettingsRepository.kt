@@ -1,5 +1,6 @@
 package dev.hearthd.android.kiosk.settings
 
+import dev.hearthd.android.kiosk.acoustic.*
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -22,6 +23,9 @@ class SettingsRepository(private val context: Context) {
         val enabled = booleanPreferencesKey("auto_update_enabled")
         val channel = stringPreferencesKey("channel")
         val interval = intPreferencesKey("interval_minutes")
+        val alignmentEnabled = booleanPreferencesKey("voice_alignment_enabled")
+        val chirpBand = stringPreferencesKey("chirp_band")
+        val chirpVolume = intPreferencesKey("chirp_volume")
         val wakeEnabled = booleanPreferencesKey("wake_enabled")
         val wakeModel = stringPreferencesKey("wake_model")
         val wakeThreshold = floatPreferencesKey("wake_threshold")
@@ -60,6 +64,20 @@ class SettingsRepository(private val context: Context) {
             channel = Channel.fromId(prefs[Keys.channel]),
             intervalMinutes = prefs[Keys.interval] ?: 360,
         )
+    }
+
+    // Physical installation settings belong to the individual mounted kiosk.
+    val acoustic = context.dataStore.data.map { p ->
+        AcousticSettings(
+            enabled = p[Keys.alignmentEnabled] ?: false,
+            band = ChirpBand.entries.find { it.name == p[Keys.chirpBand] } ?: ChirpBand.NEAR_ULTRASOUND,
+            volumePercent = (p[Keys.chirpVolume] ?: 35).coerceIn(1, 100),
+        )
+    }
+    suspend fun setAcoustic(s: AcousticSettings) = context.dataStore.edit { p ->
+        p[Keys.alignmentEnabled] = s.enabled
+        p[Keys.chirpBand] = s.band.name
+        p[Keys.chirpVolume] = s.volumePercent
     }
 
     val wakeWord: Flow<WakeWordSettings> = context.dataStore.data.map { prefs ->

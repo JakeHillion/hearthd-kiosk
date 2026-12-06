@@ -229,6 +229,7 @@ fun SettingsScreen(
                 onCheckNow = { scope.launch { controller.check(settings.channel) } },
             )
             SettingsSection.ASSISTANT -> AssistantPane(
+                acousticControls = { AcousticSettingsPane(settingsRepo, wakeWord) },
                 wakeSettings = wakeSettings,
                 wakeUi = wakeUi,
                 voiceSettings = voiceSettings,
@@ -711,6 +712,7 @@ private fun UpdatesPane(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AssistantPane(
+    acousticControls: @Composable () -> Unit,
     wakeSettings: WakeWordSettings,
     wakeUi: WakeWordUiState,
     voiceSettings: VoiceSettings,
@@ -820,6 +822,9 @@ private fun AssistantPane(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+
+        Spacer(Modifier.height(24.dp))
+        acousticControls()
 
         // ── Home Assistant (Alpha) ────────────────────────────────────────
         Spacer(Modifier.height(40.dp))
