@@ -1,11 +1,17 @@
 package dev.hearthd.android.kiosk.wakeword
 
+import dev.hearthd.android.kiosk.acoustic.*
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTimestamp
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import ai.onnxruntime.OrtEnvironment
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.currentCoroutineContext
@@ -45,6 +51,7 @@ data class WakeWordDetection(
  */
 class WakeWordDetector(private val appContext: Context) {
 
+    val acousticStatus = MutableStateFlow("")
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
 
     private val _state = MutableStateFlow(WakeWordUiState())
@@ -73,7 +80,7 @@ class WakeWordDetector(private val appContext: Context) {
      * Capture audio and detect [model] until cancelled. Suspends for the whole
      * listening session. Caller must hold RECORD_AUDIO.
      */
-    suspend fun run(model: WakeWordModel, threshold: Float) {
+    suspend fun run(model: WakeWordModel, threshold: Float, acoustic: AcousticSettings, hearthdUrl: String) {
         _state.update { WakeWordUiState(status = WakeWordStatus.STARTING, model = model) }
         try {
             val pipeline = OnnxWakeWordPipeline(
@@ -82,7 +89,9 @@ class WakeWordDetector(private val appContext: Context) {
                 embeddingModel = readAsset(EMBEDDING_ASSET),
                 wakeWordModel = readAsset(model.asset),
             )
-            pipeline.use { listen(it, model, threshold) }
+            pipeline.use { listen(it, model, threshold, acoustic, hearthdUrl) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             _state.update {
                 WakeWordUiState(status = WakeWordStatus.ERROR, model = model, message = e.message)
@@ -95,35 +104,63 @@ class WakeWordDetector(private val appContext: Context) {
         pipeline: OnnxWakeWordPipeline,
         model: WakeWordModel,
         threshold: Float,
+        acoustic: AcousticSettings,
+        hearthdUrl: String,
     ) = withContext(Dispatchers.Default) {
-        val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL, ENCODING)
-        val record = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            SAMPLE_RATE,
-            CHANNEL,
-            ENCODING,
-            maxOf(minBuffer, CHUNK * 8),
-        )
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            record.release()
-            _state.update {
-                WakeWordUiState(
-                    status = WakeWordStatus.ERROR,
-                    model = model,
-                    message = "Microphone unavailable",
-                )
+        fun startMicrophone(rate: Int, source: Int): AudioRecord? {
+            val minimum = AudioRecord.getMinBufferSize(rate, CHANNEL, ENCODING)
+            if (minimum <= 0) return null
+            val microphone = try {
+                AudioRecord(source, rate, CHANNEL, ENCODING,
+                    maxOf(minimum, CHUNK * 8 * (rate / SAMPLE_RATE)))
+            } catch (_: IllegalArgumentException) {
+                return null
             }
+            if (microphone.state == AudioRecord.STATE_INITIALIZED) {
+                try {
+                    microphone.startRecording()
+                    if (microphone.recordingState == AudioRecord.RECORDSTATE_RECORDING) return microphone
+                } catch (_: IllegalStateException) {
+                    // Some devices accept the format, then refuse to start it.
+                }
+            }
+            microphone.release()
+            return null
+        }
+        val rate = if (acoustic.enabled) CAPTURE_RATE else SAMPLE_RATE
+        val unprocessed = acoustic.enabled && appContext.getSystemService(AudioManager::class.java)
+            .getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+        val wide = if (unprocessed) startMicrophone(rate, MediaRecorder.AudioSource.UNPROCESSED) else null
+        val record = wide ?: startMicrophone(rate, MediaRecorder.AudioSource.VOICE_RECOGNITION)
+        if (record == null) {
+            val message = "Microphone unavailable at ${rate / 1000} kHz"
+            acousticStatus.value = message
+            _state.value = WakeWordUiState(status = WakeWordStatus.ERROR, model = model, message = message)
             return@withContext
         }
 
+        val recording = if (acoustic.enabled) ChirpRecording(acoustic.band) else null
+        val player = recording?.let { ChirpPlayer(acoustic) }
+        val coordinator = recording?.let { VoiceCoordination(hearthdUrl) }
+        var alignment: Job? = null
+        val decimator = recording?.let { VoiceDecimator() }
+        val stamp = AudioTimestamp()
+        val raw = recording?.let { ShortArray(CHUNK * 3) }
+        acousticStatus.value = if (recording == null) "" else "Listening for wake words"
         try {
-            record.startRecording()
             _state.update { WakeWordUiState(status = WakeWordStatus.LISTENING, model = model) }
 
             val chunk = ShortArray(CHUNK)
             var lastFiredMs = 0L
             while (currentCoroutineContext().isActive) {
-                if (!readFully(record, chunk)) break // stopped or errored
+                if (!readFully(record, raw ?: chunk)) error("Microphone stream ended")
+                if (raw != null) {
+                    val readAt = System.nanoTime()
+                    val stamped = record.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
+                    decimator!!.process(raw, chunk)
+                    if (stamped) recording.feed(raw, stamp.framePosition, stamp.nanoTime)
+                    else recording.feed(raw, recording.cursor + raw.size, readAt)
+                }
 
                 // Publish a copy for the voice pipeline (chunk is reused below).
                 _audioFrames.tryEmit(chunk.copyOf())
@@ -134,6 +171,19 @@ class WakeWordDetector(private val appContext: Context) {
                 if (fired) {
                     lastFiredMs = now
                     _events.tryEmit(WakeWordDetection(model, score, now))
+                    if (recording != null && player != null && coordinator != null && alignment?.isActive != true) {
+                        alignment = launch {
+                            acousticStatus.value = "Aligning microphone clock"
+                            try {
+                                val timeline = coordinator.align(recording, player::play)
+                                acousticStatus.value = "Timeline ${timeline.id} · offset ${timeline.offsetSamples} samples"
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                acousticStatus.value = "Alignment failed · ${e.message}"
+                            }
+                        }
+                    }
                 }
                 _state.update {
                     it.copy(
@@ -145,6 +195,8 @@ class WakeWordDetector(private val appContext: Context) {
                 }
             }
         } finally {
+            alignment?.cancel()
+            player?.close()
             // Runs on cancellation too, so the mic is always released.
             runCatching { record.stop() }
             record.release()
