@@ -21,6 +21,8 @@ data class ManagedConfig(
     val snapcast: SnapcastSettings = SnapcastSettings(),
     val wakeWord: WakeWordSettings = WakeWordSettings(),
     val voice: VoiceSettings = VoiceSettings(),
+    val syncSignal: SyncSignalSettings = SyncSignalSettings(),
+    val clock: ClockSettings = ClockSettings(),
 ) {
     companion object {
         /** Parse the template's `settings` object; every field is optional. */
@@ -56,6 +58,14 @@ data class ManagedConfig(
                     pipelineId = v.optString("pipeline_id", ""),
                 )
             } ?: VoiceSettings(),
+            syncSignal = obj.optJSONObject("sync_signal")?.let { s ->
+                SyncSignalSettings(
+                    levelDb = s.optInt("level_db", SyncSignalSettings.DEFAULT_LEVEL_DB),
+                )
+            } ?: SyncSignalSettings(),
+            clock = obj.optJSONObject("clock")?.let { c ->
+                ClockSettings(ntpServer = c.optString("ntp_server", ""))
+            } ?: ClockSettings(),
         )
     }
 }

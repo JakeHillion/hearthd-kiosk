@@ -28,6 +28,8 @@ class SettingsRepository(private val context: Context) {
         val voiceEnabled = booleanPreferencesKey("voice_enabled")
         val voiceBaseUrl = stringPreferencesKey("voice_base_url")
         val voicePipeline = stringPreferencesKey("voice_pipeline")
+        val syncSignalLevel = intPreferencesKey("sync_signal_level_db")
+        val clockNtpServer = stringPreferencesKey("clock_ntp_server")
         val dashboardEnabled = booleanPreferencesKey("dashboard_enabled")
         val dashboardStateUrl = stringPreferencesKey("dashboard_state_url")
         val hearthdEnabled = booleanPreferencesKey("hearthd_enabled")
@@ -107,6 +109,24 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setVoicePipeline(id: String) =
         context.dataStore.edit { it[Keys.voicePipeline] = id.trim() }
+
+    val syncSignal: Flow<SyncSignalSettings> = context.dataStore.data.map { prefs ->
+        val local = SyncSignalSettings(
+            levelDb = prefs[Keys.syncSignalLevel] ?: SyncSignalSettings.DEFAULT_LEVEL_DB,
+        )
+        managedOverlay(prefs)?.syncSignal ?: local
+    }
+
+    suspend fun setSyncSignalLevel(db: Int) =
+        context.dataStore.edit { it[Keys.syncSignalLevel] = db }
+
+    val clock: Flow<ClockSettings> = context.dataStore.data.map { prefs ->
+        val local = ClockSettings(ntpServer = prefs[Keys.clockNtpServer] ?: "")
+        managedOverlay(prefs)?.clock ?: local
+    }
+
+    suspend fun setClockNtpServer(server: String) =
+        context.dataStore.edit { it[Keys.clockNtpServer] = server.trim() }
 
     // Dashboard stays local even under template control: its `/state` URL is the
     // address the device is pointed at to reach the template, so it can't be

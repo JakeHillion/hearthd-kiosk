@@ -27,6 +27,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -65,6 +67,7 @@ class KioskService : Service() {
         runSnapcast()
         runVolumeSync()
         runWakeWord()
+        runClock()
         runVoice()
         runWakeScreen()
         scope.launch { app.screenPower.run() }
@@ -195,9 +198,24 @@ class KioskService : Service() {
                     val hearthd = HearthdVoiceClient(h.baseUrl)
                     val assistant = HomeAssistantAssist(v.baseUrl, v.pipelineId)
                     app.wakeWord.events.collect {
-                        app.voice.startTurn(scope, VoiceTurn(hearthd, assistant), app.microphone.stream())
+                        val syncSignal = app.settings.syncSignal.first()
+                        val microphone = app.microphone
+                        val turn = VoiceTurn(hearthd, assistant, app.syncCodePlayer, syncSignal.levelDb) { sample ->
+                            microphone.capturedAt(sample)?.let(app.clock::toNtp)
+                        }
+                        app.voice.startTurn(scope, turn, microphone.stream())
                     }
                 }
+        }
+    }
+
+    /** Discipline the clock against whichever NTP server is configured, if any. */
+    private fun runClock() {
+        scope.launch {
+            app.settings.clock
+                .map { it.ntpServer }
+                .distinctUntilChanged()
+                .collectLatest { server -> if (server.isNotBlank()) app.clock.discipline(server) }
         }
     }
 

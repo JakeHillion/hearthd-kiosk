@@ -9,6 +9,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import dev.hearthd.android.kiosk.audio.Microphone
+import dev.hearthd.android.kiosk.clock.UserspaceClock
 import dev.hearthd.android.kiosk.dashboard.DashboardController
 import dev.hearthd.android.kiosk.net.Http
 import dev.hearthd.android.kiosk.screen.ScreenPowerController
@@ -16,6 +17,7 @@ import dev.hearthd.android.kiosk.settings.ManagedSettingsController
 import dev.hearthd.android.kiosk.settings.SettingsRepository
 import dev.hearthd.android.kiosk.snapcast.SnapcastController
 import dev.hearthd.android.kiosk.snapcast.SnapcastVolumeSync
+import dev.hearthd.android.kiosk.voice.SyncCodePlayer
 import dev.hearthd.android.kiosk.voice.VoiceController
 import dev.hearthd.android.kiosk.wakeword.WakeWordDetector
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,6 +82,12 @@ class KioskApp : Application(), SingletonImageLoader.Factory {
 
     /** The voice turn a detection starts, and the popup that shows it. */
     val voice: VoiceController by lazy { VoiceController() }
+
+    /** This device's clock, disciplined against an NTP server when one is set. */
+    val clock: UserspaceClock by lazy { UserspaceClock() }
+
+    /** Plays the sync code a voice turn is given by hearthd. */
+    val syncCodePlayer: SyncCodePlayer by lazy { SyncCodePlayer(this) }
 
     private val _micPermission by lazy { MutableStateFlow(hasMicPermission()) }
 

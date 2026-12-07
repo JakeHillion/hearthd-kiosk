@@ -11,7 +11,10 @@ sealed interface VoiceEvent {
     /** The speaker has finished and the microphone is no longer being streamed. */
     data object Heard : VoiceEvent
 
-    /** Nobody spoke after the wake word. The popup goes away at once. */
+    /**
+     * There is nothing for this kiosk to answer: another kiosk has the request,
+     * or nobody spoke after the wake word. The popup goes away at once.
+     */
     data object Dismissed : VoiceEvent
 
     /** The request is being processed (intent recognition / conversation agent). */
