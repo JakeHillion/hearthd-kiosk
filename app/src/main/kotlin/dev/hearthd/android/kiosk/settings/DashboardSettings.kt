@@ -7,7 +7,7 @@ package dev.hearthd.android.kiosk.settings
  */
 data class DashboardSettings(
     val enabled: Boolean = false,
-    /** The `/state` endpoint; the template endpoint is derived as its sibling. */
+    /** The `/state` endpoint; the template endpoint is derived from it. */
     val stateUrl: String = "",
 ) {
     val configured: Boolean get() = stateUrl.isNotBlank()

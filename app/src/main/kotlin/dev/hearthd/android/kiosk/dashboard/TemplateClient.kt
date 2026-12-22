@@ -10,7 +10,7 @@ import java.io.IOException
 import java.security.MessageDigest
 
 /**
- * Fetches the content-addressed `/state` + `/template/<hash>` pair shared by the
+ * Fetches the content-addressed `/<kiosk>/state` + `/template/<hash>` pair shared by the
  * dashboard and template-control paths. Content addressing gives integrity for
  * free: [fetchTemplateJson] verifies the body against the requested sha256 before
  * returning it, so callers parse only verified bytes.
@@ -44,16 +44,9 @@ class TemplateClient(private val client: OkHttpClient = Http.client) {
         }
 
     companion object {
-        /** Derive `…/template/<hash>` as a sibling of the configured `…/state`. */
-        internal fun templateUrl(stateUrl: String, hash: String): String {
-            val base = stateUrl.toHttpUrl()
-            return base.newBuilder()
-                .removePathSegment(base.pathSize - 1)
-                .addPathSegment("template")
-                .addPathSegment(hash)
-                .build()
-                .toString()
-        }
+        /** Derive `…/template/<hash>`, shared by every kiosk, from the configured `…/<kiosk>/state`. */
+        internal fun templateUrl(stateUrl: String, hash: String): String =
+            stateUrl.toHttpUrl().newBuilder("../template/$hash")!!.build().toString()
 
         private fun sha256Hex(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes)
