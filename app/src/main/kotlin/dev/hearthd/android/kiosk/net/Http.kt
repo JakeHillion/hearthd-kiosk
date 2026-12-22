@@ -1,5 +1,6 @@
 package dev.hearthd.android.kiosk.net
 
+import dev.hearthd.android.kiosk.BuildConfig
 import okhttp3.OkHttpClient
 
 /**
@@ -8,5 +9,12 @@ import okhttp3.OkHttpClient
  * timeouts derives its own with [OkHttpClient.newBuilder], which keeps the pool.
  */
 object Http {
-    val client: OkHttpClient = OkHttpClient()
+    /** The app and the exact build of it, so servers' logs say which is calling. */
+    val USER_AGENT = "${BuildConfig.APPLICATION_ID}/${BuildConfig.VERSION_NAME}"
+
+    val client: OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build())
+        }
+        .build()
 }
