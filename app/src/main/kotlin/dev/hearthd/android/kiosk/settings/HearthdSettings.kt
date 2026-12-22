@@ -1,16 +1,26 @@
 package dev.hearthd.android.kiosk.settings
 
 /**
- * Where to reach hearthd, and whether to control lights through it. The
- * dashboard's `/state` feeds light *state* into the UI (read path); [enabled]
- * switches on the separate *write* path that sends commands (toggle,
- * brightness): with it false, or no URL, taps on light widgets do nothing.
- * Voice requests go to the same [baseUrl] whatever [enabled] says.
+ * The hearthd this device belongs to, and which of its kiosks the device is.
+ * Everything else, the dashboard and the other settings alike, comes from there.
  */
 data class HearthdSettings(
-    val enabled: Boolean = false,
-    /** hearthd base URL, e.g. `https://hearthd.iot.home.jakehillion.me`. */
-    val baseUrl: String = "",
+    /** As typed: a host name, or a whole URL. */
+    val address: String = "",
+    val kiosk: String = "",
 ) {
-    val configured: Boolean get() = baseUrl.isNotBlank()
+    val configured: Boolean get() = address.isNotBlank() && kiosk.isNotBlank()
+
+    val baseUrl: String get() = baseUrlOf(address)
+
+    /** The kiosk's `/state` endpoint; the template endpoint is derived from it. */
+    val stateUrl: String get() = "$baseUrl/v1/kiosks/$kiosk/state"
+
+    companion object {
+        /** The base URL for a typed [address], over HTTPS unless it says otherwise. */
+        fun baseUrlOf(address: String): String {
+            val trimmed = address.trim().trimEnd('/')
+            return if ("://" in trimmed) trimmed else "https://$trimmed"
+        }
+    }
 }

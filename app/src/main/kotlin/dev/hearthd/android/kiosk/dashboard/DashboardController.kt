@@ -60,8 +60,8 @@ class DashboardController(
 
     // The verified body behind the held template, kept so a consumer can be
     // handed it on every poll rather than only when the hash moves. Tracked
-    // separately from the published state, which a settings-only poll leaves
-    // untouched.
+    // separately from the published state, which a template that can't be drawn
+    // leaves untouched.
     private var templateJson: String? = null
     private var lastHash: String? = null
 
@@ -70,9 +70,9 @@ class DashboardController(
      * wait before the next call: the server's clamped `refresh_interval` on
      * success, or a growing backoff on failure.
      */
-    suspend fun poll(stateUrl: String, publish: Boolean = true): Int = runLock.withLock {
+    suspend fun poll(stateUrl: String): Int = runLock.withLock {
         lastStateUrl = stateUrl
-        if (publish && _state.value.template == null) {
+        if (_state.value.template == null) {
             _state.update { it.copy(status = DashboardStatus.LOADING) }
         }
         try {
@@ -88,39 +88,35 @@ class DashboardController(
             // Settings come from the verified body alone, so a template the
             // dashboard can't draw still applies them.
             onTemplate(json)
-            if (publish) {
-                val current = _state.value
-                val template =
-                    if (response.templateHash == current.templateHash && current.template != null) {
-                        current.template
-                    } else {
-                        Template.fromJson(json)
-                    }
-                _state.update {
-                    it.copy(
-                        status = DashboardStatus.LIVE,
-                        templateHash = response.templateHash,
-                        template = template,
-                        state = response.state,
-                        refreshIntervalSeconds = interval,
-                        lastUpdatedEpochMs = System.currentTimeMillis(),
-                        message = null,
-                    )
+            val current = _state.value
+            val template =
+                if (response.templateHash == current.templateHash && current.template != null) {
+                    current.template
+                } else {
+                    Template.fromJson(json)
                 }
+            _state.update {
+                it.copy(
+                    status = DashboardStatus.LIVE,
+                    templateHash = response.templateHash,
+                    template = template,
+                    state = response.state,
+                    refreshIntervalSeconds = interval,
+                    lastUpdatedEpochMs = System.currentTimeMillis(),
+                    message = null,
+                )
             }
             backoffSeconds = MIN_BACKOFF_SECONDS
             interval
         } catch (e: Exception) {
-            if (publish) {
-                _state.update { it.copy(status = DashboardStatus.ERROR, message = e.message) }
-            }
+            _state.update { it.copy(status = DashboardStatus.ERROR, message = e.message) }
             val wait = backoffSeconds
             backoffSeconds = (backoffSeconds * 2).coerceAtMost(MAX_BACKOFF_SECONDS)
             wait
         }
     }
 
-    /** Drop the current template and state, e.g. when the dashboard is disabled. */
+    /** Drop the current template and state, e.g. when a different kiosk is chosen. */
     fun clear() {
         backoffSeconds = MIN_BACKOFF_SECONDS
         lastStateUrl = null

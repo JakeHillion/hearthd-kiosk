@@ -20,10 +20,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -36,7 +42,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,6 +53,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.hearthd.android.kiosk.BuildConfig
@@ -52,11 +62,11 @@ import dev.hearthd.android.kiosk.R
 import dev.hearthd.android.kiosk.dashboard.DashboardController
 import dev.hearthd.android.kiosk.dashboard.DashboardStatus
 import dev.hearthd.android.kiosk.dashboard.DashboardUiState
+import dev.hearthd.android.kiosk.dashboard.fetchKiosks
 import dev.hearthd.android.kiosk.screen.DeviceAdmin
 import dev.hearthd.android.kiosk.screen.ScreenPowerController
 import dev.hearthd.android.kiosk.screen.ScreenPowerUiState
 import dev.hearthd.android.kiosk.settings.Channel
-import dev.hearthd.android.kiosk.settings.DashboardSettings
 import dev.hearthd.android.kiosk.settings.HearthdSettings
 import dev.hearthd.android.kiosk.settings.INTERVAL_STOPS
 import dev.hearthd.android.kiosk.settings.SettingsRepository
@@ -80,13 +90,14 @@ import dev.hearthd.android.kiosk.update.UpdateUiState
 import dev.hearthd.android.kiosk.wakeword.WakeWordDetector
 import dev.hearthd.android.kiosk.wakeword.WakeWordStatus
 import dev.hearthd.android.kiosk.wakeword.WakeWordUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlin.math.roundToInt
 
 /** Sections shown in the settings navigation rail. */
-private enum class SettingsSection { DISPLAY, AUDIO, UPDATES, ASSISTANT, DEVICE_INFO, SENSORS }
+private enum class SettingsSection { HEARTHD, DISPLAY, AUDIO, UPDATES, ASSISTANT, DEVICE_INFO, SENSORS }
 
 /** Root settings screen: a navigation rail with sections. */
 @Composable
@@ -108,10 +119,9 @@ fun SettingsScreen(
     val wakeSettings by settingsRepo.wakeWord.collectAsStateWithLifecycle(initialValue = WakeWordSettings())
     val wakeUi by wakeWord.state.collectAsStateWithLifecycle()
     val voiceSettings by settingsRepo.voice.collectAsStateWithLifecycle(initialValue = VoiceSettings())
-    // Null until loaded: the State URL field keeps whatever it is first given.
-    val dashboardSettings by settingsRepo.dashboard.collectAsStateWithLifecycle(initialValue = null)
     val dashboardUi by dashboard.state.collectAsStateWithLifecycle()
-    val hearthdSettings by settingsRepo.hearthd.collectAsStateWithLifecycle(initialValue = HearthdSettings())
+    // Null until loaded: the address field keeps whatever it is first given.
+    val hearthdSettings by settingsRepo.hearthd.collectAsStateWithLifecycle(initialValue = null)
     val snapcastSettings by settingsRepo.snapcast.collectAsStateWithLifecycle(initialValue = SnapcastSettings())
     val snapcastUi by snapcast.state.collectAsStateWithLifecycle()
     val volumeSyncUi by volumeSync.state.collectAsStateWithLifecycle()
@@ -121,7 +131,7 @@ fun SettingsScreen(
     val screenPowerUi by screenPower.state.collectAsStateWithLifecycle()
     val screenPowerAdmin = screenPower.admin
     val scope = rememberCoroutineScope()
-    var section by rememberSaveable { mutableStateOf(SettingsSection.DISPLAY) }
+    var section by rememberSaveable { mutableStateOf(SettingsSection.HEARTHD) }
 
     Row(modifier = Modifier.fillMaxSize()) {
         NavigationRail {
@@ -132,6 +142,12 @@ fun SettingsScreen(
                 onClick = onClose,
                 icon = { Text("←") },
                 label = { Text(stringResource(R.string.settings_close)) },
+            )
+            NavigationRailItem(
+                selected = section == SettingsSection.HEARTHD,
+                onClick = { section = SettingsSection.HEARTHD },
+                icon = { Text("⌂") },
+                label = { Text(stringResource(R.string.settings_hearthd)) },
             )
             NavigationRailItem(
                 selected = section == SettingsSection.DISPLAY,
@@ -174,18 +190,18 @@ fun SettingsScreen(
             )
         }
         when (section) {
-            SettingsSection.DISPLAY -> dashboardSettings?.let { loaded ->
-                DisplayPane(
+            SettingsSection.HEARTHD -> hearthdSettings?.let { loaded ->
+                HearthdPane(
                     settings = loaded,
                     ui = dashboardUi,
-                    hearthdSettings = hearthdSettings,
-                    screenPower = screenPowerUi,
-                    admin = screenPowerAdmin,
-                    onEnabledChange = { scope.launch { settingsRepo.setDashboardEnabled(it) } },
-                    onStateUrlChange = { scope.launch { settingsRepo.setDashboardStateUrl(it) } },
-                    onRefreshNow = { url -> scope.launch { dashboard.poll(url) } },
+                    onSettingsChange = { scope.launch { settingsRepo.setHearthd(it) } },
+                    onRefreshNow = { scope.launch { dashboard.refreshNow() } },
                 )
             }
+            SettingsSection.DISPLAY -> DisplayPane(
+                screenPower = screenPowerUi,
+                admin = screenPowerAdmin,
+            )
             SettingsSection.AUDIO -> AudioPane(
                 settings = snapcastSettings,
                 ui = snapcastUi,
@@ -204,7 +220,6 @@ fun SettingsScreen(
                 wakeSettings = wakeSettings,
                 wakeUi = wakeUi,
                 voiceSettings = voiceSettings,
-                hearthdSettings = hearthdSettings,
                 onRequestPermission = onRequestMicPermission,
                 onTest = onTestVoice,
             )
@@ -232,20 +247,43 @@ private fun TemplateNotice() {
 private fun onOff(on: Boolean): String =
     stringResource(if (on) R.string.settings_on else R.string.settings_off)
 
+/**
+ * Which hearthd this device belongs to, and which of its kiosks it is. The two
+ * are stored together once a kiosk is picked, so the device is never pointed at
+ * one hearthd by the name another gave it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DisplayPane(
-    settings: DashboardSettings,
+private fun HearthdPane(
+    settings: HearthdSettings,
     ui: DashboardUiState,
-    hearthdSettings: HearthdSettings,
-    screenPower: ScreenPowerUiState,
-    admin: DeviceAdmin,
-    onEnabledChange: (Boolean) -> Unit,
-    onStateUrlChange: (String) -> Unit,
-    onRefreshNow: (String) -> Unit,
+    onSettingsChange: (HearthdSettings) -> Unit,
+    onRefreshNow: () -> Unit,
 ) {
-    // Local field state so typing doesn't fight DataStore round-trips; each edit
-    // is still persisted immediately.
-    var url by rememberSaveable { mutableStateOf(settings.stateUrl) }
+    var address by rememberSaveable { mutableStateOf(settings.address) }
+    // The address being asked for its kiosks: null once the field is edited.
+    var asked by rememberSaveable { mutableStateOf(settings.address.ifBlank { null }) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var kiosks by remember { mutableStateOf<List<String>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(asked, attempt) {
+        kiosks = null
+        error = null
+        val from = asked ?: return@LaunchedEffect
+        try {
+            kiosks = fetchKiosks(HearthdSettings.baseUrlOf(from))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: e.toString()
+        }
+    }
+    val connect = {
+        if (address.isNotBlank()) {
+            asked = address
+            attempt++
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -253,55 +291,114 @@ private fun DisplayPane(
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
     ) {
-        Text(stringResource(R.string.settings_display), style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.settings_hearthd), style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
 
-        // Opt-in toggle.
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.dashboard_enable), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.dashboard_enable_summary),
-                    style = MaterialTheme.typography.bodySmall,
+        OutlinedTextField(
+            value = address,
+            onValueChange = { address = it; asked = null },
+            label = { Text(stringResource(R.string.hearthd_address)) },
+            placeholder = { Text("hearthd.example.com") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { connect() }),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            OutlinedButton(onClick = connect, enabled = address.isNotBlank()) {
+                Text(stringResource(R.string.hearthd_connect))
+            }
+            val found = kiosks
+            val failure = error
+            when {
+                asked == null -> {}
+                failure != null -> Text(
+                    stringResource(R.string.hearthd_unreachable, failure),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                found == null -> Text(
+                    stringResource(R.string.hearthd_connecting),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                found.isEmpty() -> Text(
+                    stringResource(R.string.hearthd_no_kiosks),
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            Switch(checked = settings.enabled, onCheckedChange = onEnabledChange)
         }
         Spacer(Modifier.height(24.dp))
 
-        // The /state endpoint. The template endpoint is derived from it, so the
-        // operator only ever configures this one URL.
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it; onStateUrlChange(it) },
-            label = { Text(stringResource(R.string.dashboard_state_url)) },
-            placeholder = { Text("https://home.example.com/state") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+        KioskPicker(
+            kiosks = kiosks.orEmpty(),
+            selected = settings.kiosk,
+            onSelect = { kiosk ->
+                asked?.let { onSettingsChange(HearthdSettings(address = it, kiosk = kiosk)) }
+            },
         )
-        Spacer(Modifier.height(20.dp))
 
-        // Live status of the poller.
-        Text(dashboardStatusLine(ui), style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(16.dp))
-
-        OutlinedButton(onClick = { onRefreshNow(url) }, enabled = url.isNotBlank()) {
-            Text(stringResource(R.string.dashboard_refresh_now))
+        if (settings.configured) {
+            Spacer(Modifier.height(24.dp))
+            Text(dashboardStatusLine(ui), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(onClick = onRefreshNow) {
+                Text(stringResource(R.string.dashboard_refresh_now))
+            }
         }
+    }
+}
 
-        // ── hearthd ───────────────────────────────────────────────────────
-        // The dashboard's /state feeds light state into the UI; this is the
-        // separate write path — where to send toggle/brightness commands, and
-        // where voice requests are transcribed.
-        Spacer(Modifier.height(40.dp))
-        SectionHeading(stringResource(R.string.settings_hearthd))
+/** A drop-down of [kiosks], which can't be opened until there are some. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun KioskPicker(kiosks: List<String>, selected: String, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val enabled = kiosks.isNotEmpty()
+    ExposedDropdownMenuBox(
+        expanded = expanded && enabled,
+        onExpandedChange = { expanded = it && enabled },
+    ) {
+        OutlinedTextField(
+            value = selected,
+            onValueChange = {},
+            readOnly = true,
+            enabled = enabled,
+            label = { Text(stringResource(R.string.hearthd_kiosk)) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && enabled) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled),
+        )
+        ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+            kiosks.forEach { kiosk ->
+                DropdownMenuItem(
+                    text = { Text(kiosk) },
+                    onClick = {
+                        expanded = false
+                        onSelect(kiosk)
+                    },
+                )
+            }
+        }
+    }
+}
 
-        TemplateNotice()
-        InfoRow(stringResource(R.string.hearthd_enable), onOff(hearthdSettings.enabled))
-        InfoRow(stringResource(R.string.hearthd_base_url), hearthdSettings.baseUrl)
-
-        // ── Screen control ────────────────────────────────────────────────
-        Spacer(Modifier.height(40.dp))
+@Composable
+private fun DisplayPane(
+    screenPower: ScreenPowerUiState,
+    admin: DeviceAdmin,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+    ) {
         SectionHeading(stringResource(R.string.settings_screen_control))
         ScreenControlSettings(ui = screenPower, admin = admin)
     }
@@ -516,7 +613,6 @@ private fun AssistantPane(
     wakeSettings: WakeWordSettings,
     wakeUi: WakeWordUiState,
     voiceSettings: VoiceSettings,
-    hearthdSettings: HearthdSettings,
     onRequestPermission: () -> Unit,
     onTest: suspend (VoiceSettings) -> String,
 ) {
@@ -577,14 +673,6 @@ private fun AssistantPane(
             Spacer(Modifier.height(8.dp))
             Text(
                 "The template turns voice on without the wake word that starts a request.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        if (voiceSettings.enabled && !hearthdSettings.configured) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Voice needs a hearthd server, and the template doesn't give its URL.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )

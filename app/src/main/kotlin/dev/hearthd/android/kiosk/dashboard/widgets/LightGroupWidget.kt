@@ -43,6 +43,8 @@ import dev.hearthd.android.kiosk.dashboard.Binding
 import dev.hearthd.android.kiosk.dashboard.LightCommander
 import dev.hearthd.android.kiosk.dashboard.LocalLightCommander
 import dev.hearthd.android.kiosk.dashboard.Widget
+import dev.hearthd.android.kiosk.dashboard.clusters
+import dev.hearthd.android.kiosk.dashboard.number
 import dev.hearthd.android.kiosk.dashboard.resolveObject
 import kotlinx.coroutines.delay
 import org.json.JSONArray
@@ -51,7 +53,8 @@ import kotlin.math.roundToInt
 
 /** One light in a [LightGroupWidget]. Capabilities are static (baked into the template). */
 data class LightConfig(
-    val entityId: String,
+    /** A [Binding.KeyedRef] to the light's hearthd node: its state, and its name to command. */
+    val light: Binding,
     val name: String,
     val endpoint: Int,
     val dimmable: Boolean,
@@ -60,19 +63,19 @@ data class LightConfig(
 
 /**
  * A group of lights with two interactions. Tapping the tile toggles the group:
- * everything off if any are on, otherwise the [onTargets] subset on (all, if
- * [onTargets] is empty). The expand affordance opens a full-screen modal — a
+ * everything off if any are on, otherwise the [onTargets] subset on, by node name
+ * (all, if [onTargets] is empty). The expand affordance opens a full-screen modal — a
  * vertical pager of per-light controls (and a colour page once any light
  * supports it).
  *
- * Read state comes from [source] (the `lights` map in `/state`, keyed by
- * entity_id); writes go straight to hearthd via [LocalLightCommander]. Because a
- * command doesn't return the new state, each action is applied to a local
- * optimistic overlay that reconciles against the next poll.
+ * Read state comes from the node each light is bound to; writes go straight to
+ * hearthd via [LocalLightCommander]. Because a command doesn't return the new
+ * state, each action is applied to a local optimistic overlay that reconciles
+ * against the next poll. A light hearthd has no state for is shown as unavailable
+ * and can't be commanded.
  */
 data class LightGroupWidget(
     val title: String,
-    val source: Binding,
     val onTargets: List<String>,
     val lights: List<LightConfig>,
 ) : Widget {
@@ -82,24 +85,28 @@ data class LightGroupWidget(
         if (lights.isEmpty()) return
 
         val commander = LocalLightCommander.current
-        val lightsState = source.resolveObject(state) ?: JSONObject()
         val overrides = remember { LightOverrides() }
 
         // Effective state = optimistic overlay over the polled value. Recomputed
         // every recomposition, so a fresh poll or an overlay edit both show.
-        val runtime = lights.associate { cfg ->
-            val polled = lightsState.optJSONObject(cfg.entityId)
-            val on = overrides.on[cfg.entityId] ?: (polled?.optBoolean("on", false) ?: false)
-            val level = overrides.level[cfg.entityId] ?: polledLevel(polled) ?: DEFAULT_LEVEL
-            cfg.entityId to LightRuntime(on, level)
+        val runtime = lights.mapNotNull { cfg ->
+            val bound = cfg.light.resolveObject(state) ?: return@mapNotNull null
+            val name = bound.opt("key") as? String ?: return@mapNotNull null
+            val polled = polledLight(bound.optJSONObject("value"), cfg.endpoint)
+            LightRuntime(
+                cfg = cfg,
+                node = name,
+                polled = polled,
+                on = polled != null && (overrides.on[name] ?: polled.on),
+                level = overrides.level[name] ?: polled?.level ?: DEFAULT_LEVEL,
+            )
         }
 
         // Drop overlay entries once the poll agrees, and expire any that never do
         // (a dropped command), so external changes aren't masked forever.
         LaunchedEffect(state) {
-            lights.forEach { cfg ->
-                val polled = lightsState.optJSONObject(cfg.entityId)
-                overrides.reconcile(cfg.entityId, polled?.optBoolean("on", false) ?: false, polledLevel(polled))
+            runtime.forEach { light ->
+                light.polled?.let { overrides.reconcile(light.node, it.on, it.level) }
             }
         }
         LaunchedEffect(Unit) {
@@ -109,22 +116,21 @@ data class LightGroupWidget(
             }
         }
 
-        val countOn = runtime.values.count { it.on }
+        val countOn = runtime.count { it.on }
         val anyOn = countOn > 0
 
         val toggleGroup: () -> Unit = {
             if (anyOn) {
                 // Any on → all off (explicit Off; we know the target state).
-                lights.filter { runtime.getValue(it.entityId).on }.forEach {
-                    commander.setOn(it.entityId, it.endpoint, false)
-                    overrides.setOn(it.entityId, false)
+                runtime.filter { it.on }.forEach {
+                    commander.setOn(it.node, it.cfg.endpoint, false)
+                    overrides.setOn(it.node, false)
                 }
             } else {
                 // All off → turn on the configured subset (or all if unset).
-                val targets = if (onTargets.isEmpty()) lights.map { it.entityId } else onTargets
-                lights.filter { it.entityId in targets }.forEach {
-                    commander.setOn(it.entityId, it.endpoint, true)
-                    overrides.setOn(it.entityId, true)
+                runtime.filter { it.available && (onTargets.isEmpty() || it.node in onTargets) }.forEach {
+                    commander.setOn(it.node, it.cfg.endpoint, true)
+                    overrides.setOn(it.node, true)
                 }
             }
         }
@@ -134,7 +140,8 @@ data class LightGroupWidget(
         GroupTile(
             title = title,
             countOn = countOn,
-            total = lights.size,
+            total = runtime.size,
+            available = runtime.any { it.available },
             anyOn = anyOn,
             onToggle = toggleGroup,
             onExpand = { showModal = true },
@@ -144,8 +151,7 @@ data class LightGroupWidget(
         if (showModal) {
             LightModal(
                 title = title,
-                lights = lights,
-                runtime = runtime,
+                lights = runtime,
                 commander = commander,
                 overrides = overrides,
                 onClose = { showModal = false },
@@ -159,7 +165,7 @@ data class LightGroupWidget(
             val lights = (0 until array.length()).map { i ->
                 val l = array.getJSONObject(i)
                 LightConfig(
-                    entityId = l.getString("entity_id"),
+                    light = Binding.of(l.opt("light")),
                     name = l.optString("name"),
                     endpoint = l.optInt("endpoint", 1),
                     dimmable = l.optBoolean("dimmable", false),
@@ -174,7 +180,6 @@ data class LightGroupWidget(
             }
             return LightGroupWidget(
                 title = obj.optString("title"),
-                source = Binding.of(obj.opt("source")),
                 onTargets = onTargets,
                 lights = lights,
             )
@@ -182,8 +187,19 @@ data class LightGroupWidget(
     }
 }
 
-/** Effective (overlay-resolved) state of one light. [level] is 1..254. */
-private data class LightRuntime(val on: Boolean, val level: Int)
+/** A light's state as hearthd last reported it. [level] is 1..254, or null when unknown. */
+private data class PolledLight(val on: Boolean, val level: Int?)
+
+/** One light with its effective (overlay-resolved) state. [level] is 1..254. */
+private data class LightRuntime(
+    val cfg: LightConfig,
+    val node: String,
+    val polled: PolledLight?,
+    val on: Boolean,
+    val level: Int,
+) {
+    val available: Boolean get() = polled != null
+}
 
 private const val MAX_LEVEL = 254
 private const val MIN_LEVEL = 1
@@ -196,9 +212,11 @@ private const val MIN_FRACTION = 0.06f
 // discarded (e.g. a command that never took), letting the real state show through.
 private const val OVERRIDE_TTL_MS = 6_000L
 
-private fun polledLevel(obj: JSONObject?): Int? {
-    if (obj == null || obj.isNull("level")) return null
-    return obj.optInt("level").coerceIn(MIN_LEVEL, MAX_LEVEL)
+private fun polledLight(node: JSONObject?, endpoint: Int): PolledLight? {
+    val clusters = node?.clusters(endpoint) ?: return null
+    val on = clusters.optJSONObject("OnOff")?.opt("on_off") as? Boolean ?: return null
+    val level = clusters.optJSONObject("LevelControl")?.number("current_level")
+    return PolledLight(on, level?.toInt()?.coerceIn(MIN_LEVEL, MAX_LEVEL))
 }
 
 private fun levelPercent(level: Int): Int = (level * 100 / MAX_LEVEL).coerceIn(0, 100)
@@ -213,30 +231,30 @@ private class LightOverrides {
     val level = mutableStateMapOf<String, Int>()
     private val stampedAt = mutableStateMapOf<String, Long>()
 
-    fun setOn(entityId: String, value: Boolean) {
-        on[entityId] = value
-        stampedAt[entityId] = System.currentTimeMillis()
+    fun setOn(node: String, value: Boolean) {
+        on[node] = value
+        stampedAt[node] = System.currentTimeMillis()
     }
 
-    fun setLevel(entityId: String, value: Int) {
-        level[entityId] = value.coerceIn(MIN_LEVEL, MAX_LEVEL)
-        stampedAt[entityId] = System.currentTimeMillis()
+    fun setLevel(node: String, value: Int) {
+        level[node] = value.coerceIn(MIN_LEVEL, MAX_LEVEL)
+        stampedAt[node] = System.currentTimeMillis()
     }
 
     /** Clear overlay values the poll now agrees with. */
-    fun reconcile(entityId: String, polledOn: Boolean, polledLevel: Int?) {
-        if (on[entityId] == polledOn) on.remove(entityId)
-        if (polledLevel != null && level[entityId] == polledLevel) level.remove(entityId)
-        if (entityId !in on && entityId !in level) stampedAt.remove(entityId)
+    fun reconcile(node: String, polledOn: Boolean, polledLevel: Int?) {
+        if (on[node] == polledOn) on.remove(node)
+        if (polledLevel != null && level[node] == polledLevel) level.remove(node)
+        if (node !in on && node !in level) stampedAt.remove(node)
     }
 
     /** Drop overlay entries older than [ttlMs] whatever the poll says. */
     fun expire(ttlMs: Long) {
         val cutoff = System.currentTimeMillis() - ttlMs
-        stampedAt.filterValues { it < cutoff }.keys.toList().forEach { entityId ->
-            on.remove(entityId)
-            level.remove(entityId)
-            stampedAt.remove(entityId)
+        stampedAt.filterValues { it < cutoff }.keys.toList().forEach { node ->
+            on.remove(node)
+            level.remove(node)
+            stampedAt.remove(node)
         }
     }
 }
@@ -247,6 +265,7 @@ private fun GroupTile(
     title: String,
     countOn: Int,
     total: Int,
+    available: Boolean,
     anyOn: Boolean,
     onToggle: () -> Unit,
     onExpand: () -> Unit,
@@ -277,7 +296,11 @@ private fun GroupTile(
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = if (anyOn) "$countOn of $total on" else "All off",
+                    text = when {
+                        !available -> "Unavailable"
+                        anyOn -> "$countOn of $total on"
+                        else -> "All off"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = onContainer,
                     textAlign = TextAlign.Center,
@@ -307,13 +330,12 @@ private fun GroupTile(
 @Composable
 private fun LightModal(
     title: String,
-    lights: List<LightConfig>,
-    runtime: Map<String, LightRuntime>,
+    lights: List<LightRuntime>,
     commander: LightCommander,
     overrides: LightOverrides,
     onClose: () -> Unit,
 ) {
-    val anyColor = lights.any { it.color }
+    val anyColor = lights.any { it.cfg.color }
     val pageCount = if (anyColor) 2 else 1
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -343,9 +365,9 @@ private fun LightModal(
                 Row(modifier = Modifier.fillMaxSize()) {
                     VerticalPager(state = pagerState, modifier = Modifier.weight(1f).fillMaxHeight()) { page ->
                         if (page == 0) {
-                            LightGrid(lights, runtime, commander, overrides)
+                            LightGrid(lights, commander, overrides)
                         } else {
-                            ColorPage(lights.filter { it.color })
+                            ColorPage(lights.map { it.cfg }.filter { it.color })
                         }
                     }
                     if (pageCount > 1) {
@@ -360,8 +382,7 @@ private fun LightModal(
 /** A 2-up grid of light tiles filling the page — each light gets substantial space. */
 @Composable
 private fun LightGrid(
-    lights: List<LightConfig>,
-    runtime: Map<String, LightRuntime>,
+    lights: List<LightRuntime>,
     commander: LightCommander,
     overrides: LightOverrides,
 ) {
@@ -375,25 +396,23 @@ private fun LightGrid(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                rowLights.forEach { cfg ->
-                    val rt = runtime.getValue(cfg.entityId)
+                rowLights.forEach { rt ->
+                    val cfg = rt.cfg
                     LightCell(
-                        cfg = cfg,
-                        on = rt.on,
-                        level = rt.level,
+                        light = rt,
                         onToggle = {
                             val next = !rt.on
-                            commander.setOn(cfg.entityId, cfg.endpoint, next)
-                            overrides.setOn(cfg.entityId, next)
+                            commander.setOn(rt.node, cfg.endpoint, next)
+                            overrides.setOn(rt.node, next)
                         },
                         onSetLevel = { level ->
                             // Dragging brightness from off implies turning on.
                             if (!rt.on) {
-                                commander.setOn(cfg.entityId, cfg.endpoint, true)
-                                overrides.setOn(cfg.entityId, true)
+                                commander.setOn(rt.node, cfg.endpoint, true)
+                                overrides.setOn(rt.node, true)
                             }
-                            commander.setLevel(cfg.entityId, cfg.endpoint, level)
-                            overrides.setLevel(cfg.entityId, level)
+                            commander.setLevel(rt.node, cfg.endpoint, level)
+                            overrides.setLevel(rt.node, level)
                         },
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
@@ -412,13 +431,13 @@ private fun LightGrid(
  */
 @Composable
 private fun LightCell(
-    cfg: LightConfig,
-    on: Boolean,
-    level: Int,
+    light: LightRuntime,
     onToggle: () -> Unit,
     onSetLevel: (Int) -> Unit,
     modifier: Modifier,
 ) {
+    val (cfg, node, _, on, level) = light
+
     // Latest callbacks, so the long-lived gesture detectors never call a stale one.
     val toggle by rememberUpdatedState(onToggle)
     val setLevel by rememberUpdatedState(onSetLevel)
@@ -445,9 +464,11 @@ private fun LightCell(
         .clip(RoundedCornerShape(24.dp))
         .background(track)
         .onSizeChanged { widthPx = it.width }
-        .pointerInput(cfg.entityId) { detectTapGestures { toggle() } }
-    if (cfg.dimmable) {
-        cellModifier = cellModifier.pointerInput(cfg.entityId) {
+    if (light.available) {
+        cellModifier = cellModifier.pointerInput(node) { detectTapGestures { toggle() } }
+    }
+    if (light.available && cfg.dimmable) {
+        cellModifier = cellModifier.pointerInput(node) {
             detectHorizontalDragGestures(
                 onDragEnd = {
                     dragLevel?.let { setLevel(it) }
@@ -485,6 +506,7 @@ private fun LightCell(
             )
             Text(
                 text = when {
+                    !light.available -> "Unavailable"
                     !showsOn -> "Off"
                     cfg.dimmable -> "${levelPercent(shownLevel)}%"
                     else -> "On"

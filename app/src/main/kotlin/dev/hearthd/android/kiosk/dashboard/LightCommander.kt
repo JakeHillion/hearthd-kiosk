@@ -25,30 +25,32 @@ import org.json.JSONObject
  * coroutine.
  */
 interface LightCommander {
+    // `node` is any name hearthd knows the light by, such as its alias.
+
     /** Turn a light on or off (OnOff cluster). */
-    fun setOn(entityId: String, endpoint: Int, on: Boolean)
+    fun setOn(node: String, endpoint: Int, on: Boolean)
 
     /** Set brightness 1..254 (LevelControl MoveToLevel). Does not change on/off. */
-    fun setLevel(entityId: String, endpoint: Int, level: Int)
+    fun setLevel(node: String, endpoint: Int, level: Int)
 
     // Colour (ColorControl) is intentionally absent until hearthd's colour
     // read/command shape is pinned down — see the widget's colour page TODO.
 }
 
-/** The no-op used in previews and whenever hearthd control isn't configured. */
+/** The no-op used in previews and wherever there is no hearthd to command. */
 object NoopLightCommander : LightCommander {
-    override fun setOn(entityId: String, endpoint: Int, on: Boolean) {}
-    override fun setLevel(entityId: String, endpoint: Int, level: Int) {}
+    override fun setOn(node: String, endpoint: Int, on: Boolean) {}
+    override fun setLevel(node: String, endpoint: Int, level: Int) {}
 }
 
 /** Provided by the host so widgets can act without threading callbacks through the tree. */
 val LocalLightCommander = staticCompositionLocalOf<LightCommander> { NoopLightCommander }
 
 /**
- * A [LightCommander] backed by hearthd's `POST /v1/entities/{entity_id}/command`.
+ * A [LightCommander] backed by hearthd's `POST /v1/nodes/{name}/command`.
  *
  * [settings] is read afresh on every command so a URL change takes effect without
- * rebuilding this; when hearthd isn't enabled/configured, commands are dropped.
+ * rebuilding this; until a kiosk is chosen, commands are dropped.
  * After each dispatched command it invokes [onCommandSent] (after a short delay)
  * so the host can re-poll `/state` and confirm the change quickly.
  */
@@ -59,27 +61,27 @@ class LightController(
     private val client: OkHttpClient = Http.client,
 ) : LightCommander {
 
-    override fun setOn(entityId: String, endpoint: Int, on: Boolean) {
+    override fun setOn(node: String, endpoint: Int, on: Boolean) {
         val command = JSONObject()
             .put("cluster", "OnOff")
             .put("command", if (on) "On" else "Off")
-        send(entityId, endpoint, command)
+        send(node, endpoint, command)
     }
 
-    override fun setLevel(entityId: String, endpoint: Int, level: Int) {
+    override fun setLevel(node: String, endpoint: Int, level: Int) {
         val moveToLevel = JSONObject()
             .put("level", level.coerceIn(MIN_LEVEL, MAX_LEVEL))
             .put("transition_time", JSONObject.NULL)
         val command = JSONObject()
             .put("cluster", "LevelControl")
             .put("command", JSONObject().put("MoveToLevel", moveToLevel))
-        send(entityId, endpoint, command)
+        send(node, endpoint, command)
     }
 
-    private fun send(entityId: String, endpoint: Int, command: JSONObject) {
+    private fun send(node: String, endpoint: Int, command: JSONObject) {
         val s = settings()
-        if (!s.enabled || !s.configured) return
-        val url = "${s.baseUrl.trimEnd('/')}/v1/entities/$entityId/command"
+        if (!s.configured) return
+        val url = "${s.baseUrl}/v1/nodes/$node/command"
         val payload = JSONObject().put("endpoint", endpoint).put("command", command)
 
         scope.launch {

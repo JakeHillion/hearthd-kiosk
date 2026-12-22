@@ -23,8 +23,8 @@ class SettingsRepository(private val context: Context) {
         val enabled = booleanPreferencesKey("auto_update_enabled")
         val channel = stringPreferencesKey("channel")
         val interval = intPreferencesKey("interval_minutes")
-        val dashboardEnabled = booleanPreferencesKey("dashboard_enabled")
-        val dashboardStateUrl = stringPreferencesKey("dashboard_state_url")
+        val hearthdAddress = stringPreferencesKey("hearthd_address")
+        val kiosk = stringPreferencesKey("kiosk")
         val managedCache = stringPreferencesKey("managed_cache")
     }
 
@@ -58,22 +58,17 @@ class SettingsRepository(private val context: Context) {
 
     val voice: Flow<VoiceSettings> = managed.map { it.voice }
 
-    // Dashboard stays local: its `/state` URL is the address the device is pointed
-    // at to reach the template, so it can't be dictated by that template.
-    val dashboard: Flow<DashboardSettings> = context.dataStore.data.map { prefs ->
-        DashboardSettings(
-            enabled = prefs[Keys.dashboardEnabled] ?: false,
-            stateUrl = prefs[Keys.dashboardStateUrl] ?: "",
+    val hearthd: Flow<HearthdSettings> = context.dataStore.data.map { prefs ->
+        HearthdSettings(
+            address = prefs[Keys.hearthdAddress] ?: "",
+            kiosk = prefs[Keys.kiosk] ?: "",
         )
     }
 
-    suspend fun setDashboardEnabled(value: Boolean) =
-        context.dataStore.edit { it[Keys.dashboardEnabled] = value }
-
-    suspend fun setDashboardStateUrl(url: String) =
-        context.dataStore.edit { it[Keys.dashboardStateUrl] = url.trim() }
-
-    val hearthd: Flow<HearthdSettings> = managed.map { it.hearthd }
+    suspend fun setHearthd(settings: HearthdSettings) = context.dataStore.edit {
+        it[Keys.hearthdAddress] = settings.address.trim()
+        it[Keys.kiosk] = settings.kiosk
+    }
 
     val snapcast: Flow<SnapcastSettings> = managed.map { it.snapcast }
 
