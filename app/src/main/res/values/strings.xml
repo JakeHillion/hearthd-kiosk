@@ -28,6 +28,14 @@
     <string name="device_display_value">%1$d × %2$d · %3$d dpi</string>
     <string name="device_settings_summary">Opens the device\'s native Android settings — the way in to Developer options to re-enable ADB.</string>
     <string name="device_open_settings">Open Android settings</string>
+    <string name="reset_kiosk">Reset this kiosk</string>
+    <string name="reset_summary">Clears everything set up on this device, as if the app had just been installed.</string>
+    <string name="reset_device_owner">This app is the device owner, so Android won\'t let it be reset.</string>
+    <string name="reset_confirm_title">Reset this kiosk?</string>
+    <string name="reset_confirm_text">This clears every setting, including the update channel, and takes back permissions such as the microphone. The app stays installed, but closes.</string>
+    <string name="reset_revoke_admin">Also revoke device administration. Some devices need ADB to grant it again.</string>
+    <string name="reset_confirm">Reset</string>
+    <string name="reset_cancel">Cancel</string>
     <string name="update_auto">Automatic updates</string>
     <string name="update_auto_summary">Check the release channel and install newer builds. Off by default; nothing is fetched until enabled.</string>
     <string name="update_channel">Channel</string>
