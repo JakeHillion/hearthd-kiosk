@@ -2,6 +2,7 @@ package dev.hearthd.android.kiosk.voice
 
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import dev.hearthd.android.kiosk.net.Http
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -10,7 +11,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -40,7 +40,7 @@ class HomeAssistantAssist(
     // ws/wss scheme — so the endpoint stays https here.
     private val wsUrl = "$base/api/websocket"
 
-    private val client = OkHttpClient.Builder()
+    private val client = Http.client.newBuilder()
         .pingInterval(20, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS) // long-lived socket
         .build()

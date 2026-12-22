@@ -1,5 +1,6 @@
 package dev.hearthd.android.kiosk.dashboard
 
+import dev.hearthd.android.kiosk.net.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -14,7 +15,7 @@ import java.security.MessageDigest
  * free: [fetchTemplateJson] verifies the body against the requested sha256 before
  * returning it, so callers parse only verified bytes.
  */
-class TemplateClient(private val client: OkHttpClient = OkHttpClient()) {
+class TemplateClient(private val client: OkHttpClient = Http.client) {
 
     suspend fun fetchState(stateUrl: String): StateResponse = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(stateUrl).build()

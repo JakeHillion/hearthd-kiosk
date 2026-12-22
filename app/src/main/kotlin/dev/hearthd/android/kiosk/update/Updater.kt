@@ -6,14 +6,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import dev.hearthd.android.kiosk.net.Http
 import dev.hearthd.android.kiosk.settings.Channel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 /**
  * Fetches a channel manifest, downloads + verifies the APK, and installs it.
@@ -25,19 +26,18 @@ import java.security.MessageDigest
 class Updater(private val context: Context) {
     private val baseUrl = "https://assets.hearthd.dev/android/kiosk"
 
+    private val client = Http.client.newBuilder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
     suspend fun fetchManifest(channel: Channel): UpdateManifest = withContext(Dispatchers.IO) {
-        val conn = (URL("$baseUrl/${channel.id}.json").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 15_000
-        }
-        try {
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
-                throw IOException("manifest fetch failed: HTTP ${conn.responseCode}")
+        val request = Request.Builder().url("$baseUrl/${channel.id}.json").build()
+        client.newCall(request).execute().use { response ->
+            if (response.code != 200) {
+                throw IOException("manifest fetch failed: HTTP ${response.code}")
             }
-            UpdateManifest.fromJson(conn.inputStream.bufferedReader().use { it.readText() })
-        } finally {
-            conn.disconnect()
+            UpdateManifest.fromJson(response.body.string())
         }
     }
 
@@ -48,8 +48,9 @@ class Updater(private val context: Context) {
         // cache can't grow without bound and we have room to stage the install.
         cleanDownloads()
         val out = File(context.cacheDir, "update-${manifest.sha256}.apk")
-        URL(manifest.apkUrl).openStream().use { input ->
-            out.outputStream().use { input.copyTo(it) }
+        client.newCall(Request.Builder().url(manifest.apkUrl).build()).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("download failed: HTTP ${response.code}")
+            out.outputStream().use { response.body.byteStream().copyTo(it) }
         }
         val actual = sha256(out)
         if (!actual.equals(manifest.sha256, ignoreCase = true)) {

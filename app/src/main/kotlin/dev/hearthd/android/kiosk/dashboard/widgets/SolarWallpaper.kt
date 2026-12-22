@@ -8,11 +8,11 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import dev.hearthd.android.kiosk.net.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
@@ -142,15 +142,13 @@ fun rememberSolarCollection(metadataUrl: String?): State<SolarCollection?> =
 
 // Shared across every solar wallpaper on the surface; metadata bodies are tiny.
 private val collectionCache = ConcurrentHashMap<String, SolarCollection>()
-private val httpClient by lazy { OkHttpClient() }
-
 // Backoff bounds for a failing metadata fetch, mirroring the dashboard poll.
 private const val MIN_BACKOFF_MILLIS = 5_000L
 private const val MAX_BACKOFF_MILLIS = 60_000L
 
 private fun fetchCollection(metadataUrl: String): SolarCollection {
     val request = Request.Builder().url(metadataUrl).build()
-    httpClient.newCall(request).execute().use { response ->
+    Http.client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) {
             throw IOException("metadata fetch failed: HTTP ${response.code}")
         }

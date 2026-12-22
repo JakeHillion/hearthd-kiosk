@@ -1,6 +1,7 @@
 package dev.hearthd.android.kiosk.dashboard
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import dev.hearthd.android.kiosk.net.Http
 import dev.hearthd.android.kiosk.settings.HearthdSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +56,7 @@ class LightController(
     private val scope: CoroutineScope,
     private val settings: () -> HearthdSettings,
     private val onCommandSent: suspend () -> Unit,
-    private val client: OkHttpClient = OkHttpClient(),
+    private val client: OkHttpClient = Http.client,
 ) : LightCommander {
 
     override fun setOn(entityId: String, endpoint: Int, on: Boolean) {

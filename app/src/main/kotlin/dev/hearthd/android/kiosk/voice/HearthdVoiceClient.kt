@@ -1,5 +1,6 @@
 package dev.hearthd.android.kiosk.voice
 
+import dev.hearthd.android.kiosk.net.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -39,7 +40,7 @@ data class ExchangeStatus(
 class HearthdVoiceClient(baseUrl: String) {
     private val voice = "${baseUrl.trimEnd('/')}/v1/voice"
 
-    private val client = OkHttpClient()
+    private val client = Http.client
 
     // hearthd holds the result request open until the outcome is known, which
     // can take half a minute.
