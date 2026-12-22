@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import dev.hearthd.android.kiosk.KioskApp
 import dev.hearthd.android.kiosk.MainActivity
 import dev.hearthd.android.kiosk.R
+import dev.hearthd.android.kiosk.net.Http
 import dev.hearthd.android.kiosk.screen.ScreenWaker
 import dev.hearthd.android.kiosk.voice.HearthdVoiceClient
 import dev.hearthd.android.kiosk.voice.HomeAssistantAssist
@@ -97,6 +98,7 @@ class KioskService : Service() {
     private fun runStatePoll() {
         scope.launch {
             app.settings.hearthd.distinctUntilChanged().collectLatest { hearthd ->
+                Http.identifyTo(hearthd)
                 app.dashboard.clear()
                 if (!hearthd.configured) return@collectLatest
                 while (true) {
