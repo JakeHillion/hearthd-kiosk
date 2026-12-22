@@ -1,5 +1,6 @@
 package dev.hearthd.android.kiosk.dashboard
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -89,12 +90,18 @@ fun Binding.resolveBoolean(state: JSONObject): Boolean? = when (val v = resolve(
     else -> null
 }
 
-/** Walk a dotted path through nested objects. Returns null on any missing segment. */
+/**
+ * Walk a dotted path through nested objects and arrays, whose items go by index.
+ * Returns null on any missing segment.
+ */
 private fun resolvePath(state: JSONObject, path: String): Any? {
     var current: Any? = state
     for (segment in path.split('.')) {
-        val obj = current as? JSONObject ?: return null
-        current = obj.opt(segment)
+        current = when (current) {
+            is JSONObject -> current.opt(segment)
+            is JSONArray -> segment.toIntOrNull()?.let(current::opt)
+            else -> null
+        }
         if (current == null || current == JSONObject.NULL) return null
     }
     return current
