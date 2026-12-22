@@ -1,11 +1,13 @@
 package dev.hearthd.android.kiosk.voice
 
+import dev.hearthd.android.kiosk.clock.UserspaceClock
 import dev.hearthd.android.kiosk.net.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
@@ -18,10 +20,18 @@ data class ExchangeStatus(
     val state: State,
     /** The transcript so far; each one replaces the last. */
     val text: String,
+    /** The sync code hearthd wants looped for now, if any. */
+    val code: Code?,
 ) {
+    /** Cue [id]: loop sync code [index]. */
+    data class Code(val id: String, val index: Int)
+
     enum class State(val wire: String) {
         /** Keep uploading. */
         LISTENING("listening"),
+
+        /** Another kiosk is closer to the speaker and will answer. */
+        LOST("lost"),
 
         /** The request has ended; the final transcript is still to come. */
         FINISHING("finishing"),
@@ -35,7 +45,8 @@ data class ExchangeStatus(
 
 /**
  * hearthd's voice API. A kiosk that hears the wake word opens an exchange and
- * uploads its microphone audio to it; hearthd transcribes the request.
+ * uploads its microphone audio to it; hearthd transcribes the request and
+ * decides which of the kiosks that heard it should answer.
  */
 class HearthdVoiceClient(baseUrl: String) {
     private val voice = "${baseUrl.trimEnd('/')}/v1/voice"
@@ -57,16 +68,28 @@ class HearthdVoiceClient(baseUrl: String) {
 
     /**
      * Upload [audio], whose first sample is number [firstSample] of the
-     * exchange. Segments must arrive in order and without gaps.
+     * exchange and was captured at [capturedAt] on the disciplined clock, if
+     * known. Segments must arrive in order and without gaps.
      */
-    suspend fun upload(id: String, firstSample: Long, audio: ShortArray): ExchangeStatus {
+    suspend fun upload(
+        id: String,
+        firstSample: Long,
+        audio: ShortArray,
+        capturedAt: UserspaceClock.Reading?,
+    ): ExchangeStatus {
         val pcm = ByteBuffer.allocate(audio.size * Short.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         pcm.asShortBuffer().put(audio)
-        val request = Request.Builder().url("$voice/$id/audio/$firstSample").put(pcm.array().toRequestBody(PCM))
+        val stamp = capturedAt?.let { "?capturedAt=${it.epochNanos}&clockError=${it.errorNanos}" }.orEmpty()
+        val request = Request.Builder().url("$voice/$id/audio/$firstSample$stamp").put(pcm.array().toRequestBody(PCM))
         return status(json(client, request.build()))
     }
 
-    /** Wait for the exchange's outcome: final or failed. */
+    /** Report that the sync code cued as [code] has started playing. */
+    suspend fun codeStarted(id: String, code: String) {
+        execute(client, Request.Builder().url("$voice/$id/codes/$code").post(EMPTY).build())
+    }
+
+    /** Wait for the exchange's outcome: final, lost or failed. */
     suspend fun result(id: String): ExchangeStatus =
         status(json(patient, Request.Builder().url("$voice/$id").build()))
 
@@ -76,6 +99,7 @@ class HearthdVoiceClient(baseUrl: String) {
             state = ExchangeStatus.State.entries.firstOrNull { it.wire == wire }
                 ?: throw IOException("hearthd sent an unknown status: $wire"),
             text = json.stringOrNull("text").orEmpty(),
+            code = json.optJSONObject("code")?.let { ExchangeStatus.Code(it.getString("id"), it.getInt("index")) },
         )
     }
 
@@ -96,6 +120,7 @@ class HearthdVoiceClient(baseUrl: String) {
     private companion object {
         val JSON = "application/json".toMediaType()
         val PCM = "application/octet-stream".toMediaType()
+        val EMPTY: RequestBody = ByteArray(0).toRequestBody()
         const val RESULT_TIMEOUT_SECONDS = 60L
     }
 }

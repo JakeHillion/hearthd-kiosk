@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.hearthd.android.kiosk.BuildConfig
 import dev.hearthd.android.kiosk.R
+import dev.hearthd.android.kiosk.clock.UserspaceClock
 import dev.hearthd.android.kiosk.dashboard.DashboardController
 import dev.hearthd.android.kiosk.dashboard.DashboardStatus
 import dev.hearthd.android.kiosk.dashboard.DashboardUiState
@@ -53,6 +54,7 @@ import dev.hearthd.android.kiosk.screen.DeviceAdmin
 import dev.hearthd.android.kiosk.screen.ScreenPowerController
 import dev.hearthd.android.kiosk.screen.ScreenPowerUiState
 import dev.hearthd.android.kiosk.settings.Channel
+import dev.hearthd.android.kiosk.settings.ClockSettings
 import dev.hearthd.android.kiosk.settings.DashboardSettings
 import dev.hearthd.android.kiosk.settings.HearthdSettings
 import dev.hearthd.android.kiosk.settings.INTERVAL_STOPS
@@ -61,6 +63,7 @@ import dev.hearthd.android.kiosk.settings.ManagedStatus
 import dev.hearthd.android.kiosk.settings.ManagedUiState
 import dev.hearthd.android.kiosk.settings.SettingsRepository
 import dev.hearthd.android.kiosk.settings.SnapcastSettings
+import dev.hearthd.android.kiosk.settings.SyncSignalSettings
 import dev.hearthd.android.kiosk.snapcast.NowPlayingStatus
 import dev.hearthd.android.kiosk.snapcast.SnapcastController
 import dev.hearthd.android.kiosk.snapcast.SnapcastNowPlaying
@@ -101,6 +104,7 @@ fun SettingsScreen(
     nowPlaying: SnapcastNowPlaying,
     managed: ManagedSettingsController,
     screenPower: ScreenPowerController,
+    clock: UserspaceClock,
     onRequestMicPermission: () -> Unit,
     onTestVoice: suspend (VoiceSettings) -> String,
     onClose: () -> Unit,
@@ -110,9 +114,12 @@ fun SettingsScreen(
     val wakeSettings by settingsRepo.wakeWord.collectAsStateWithLifecycle(initialValue = WakeWordSettings())
     val wakeUi by wakeWord.state.collectAsStateWithLifecycle()
     val voiceSettings by settingsRepo.voice.collectAsStateWithLifecycle(initialValue = VoiceSettings())
+    val syncSignalSettings by settingsRepo.syncSignal.collectAsStateWithLifecycle(initialValue = SyncSignalSettings())
     val dashboardSettings by settingsRepo.dashboard.collectAsStateWithLifecycle(initialValue = DashboardSettings())
     val dashboardUi by dashboard.state.collectAsStateWithLifecycle()
     val hearthdSettings by settingsRepo.hearthd.collectAsStateWithLifecycle(initialValue = HearthdSettings())
+    val clockSettings by settingsRepo.clock.collectAsStateWithLifecycle(initialValue = ClockSettings())
+    val clockStatus by clock.status.collectAsStateWithLifecycle()
     val snapcastSettings by settingsRepo.snapcast.collectAsStateWithLifecycle(initialValue = SnapcastSettings())
     val snapcastUi by snapcast.state.collectAsStateWithLifecycle()
     val volumeSyncUi by volumeSync.state.collectAsStateWithLifecycle()
@@ -199,6 +206,8 @@ fun SettingsScreen(
                 settings = dashboardSettings,
                 ui = dashboardUi,
                 hearthdSettings = hearthdSettings,
+                clockSettings = clockSettings,
+                clockStatus = clockStatus,
                 screenPower = screenPowerUi,
                 admin = screenPowerAdmin,
                 locked = locked,
@@ -207,6 +216,7 @@ fun SettingsScreen(
                 onRefreshNow = { url -> scope.launch { dashboard.poll(url) } },
                 onHearthdEnabledChange = { scope.launch { settingsRepo.setHearthdEnabled(it) } },
                 onHearthdBaseUrlChange = { scope.launch { settingsRepo.setHearthdBaseUrl(it) } },
+                onNtpServerChange = { scope.launch { settingsRepo.setClockNtpServer(it) } },
             )
             SettingsSection.AUDIO -> AudioPane(
                 settings = snapcastSettings,
@@ -233,12 +243,14 @@ fun SettingsScreen(
                 wakeUi = wakeUi,
                 voiceSettings = voiceSettings,
                 hearthdSettings = hearthdSettings,
+                syncSignalSettings = syncSignalSettings,
                 locked = locked,
                 onWakeEnabledChange = { scope.launch { settingsRepo.setWakeEnabled(it) } },
                 onWakeModelChange = { scope.launch { settingsRepo.setWakeModel(it) } },
                 onWakeThresholdChange = { scope.launch { settingsRepo.setWakeThreshold(it) } },
                 onRequestPermission = onRequestMicPermission,
                 onVoiceEnabledChange = { scope.launch { settingsRepo.setVoiceEnabled(it) } },
+                onSyncSignalLevelChange = { scope.launch { settingsRepo.setSyncSignalLevel(it) } },
                 onBaseUrlChange = { scope.launch { settingsRepo.setVoiceBaseUrl(it) } },
                 onPipelineChange = { scope.launch { settingsRepo.setVoicePipeline(it) } },
                 onTest = onTestVoice,
@@ -328,6 +340,8 @@ private fun DisplayPane(
     settings: DashboardSettings,
     ui: DashboardUiState,
     hearthdSettings: HearthdSettings,
+    clockSettings: ClockSettings,
+    clockStatus: UserspaceClock.Status?,
     screenPower: ScreenPowerUiState,
     admin: DeviceAdmin,
     locked: Boolean,
@@ -336,14 +350,17 @@ private fun DisplayPane(
     onRefreshNow: (String) -> Unit,
     onHearthdEnabledChange: (Boolean) -> Unit,
     onHearthdBaseUrlChange: (String) -> Unit,
+    onNtpServerChange: (String) -> Unit,
 ) {
     // Local field state so typing doesn't fight DataStore round-trips; each edit
     // is still persisted immediately. When locked the fields are template-driven,
     // so show the effective value from the flow rather than the stale local buffer.
     var url by rememberSaveable { mutableStateOf(settings.stateUrl) }
     var hearthdUrl by rememberSaveable { mutableStateOf(hearthdSettings.baseUrl) }
+    var ntpServer by rememberSaveable { mutableStateOf(clockSettings.ntpServer) }
     val shownUrl = if (locked) settings.stateUrl else url
     val shownHearthdUrl = if (locked) hearthdSettings.baseUrl else hearthdUrl
+    val shownNtpServer = if (locked) clockSettings.ntpServer else ntpServer
 
     Column(
         modifier = Modifier
@@ -420,6 +437,35 @@ private fun DisplayPane(
             singleLine = true,
             enabled = !locked,
             modifier = Modifier.fillMaxWidth(),
+        )
+
+        // ── Clock ─────────────────────────────────────────────────────────
+        Spacer(Modifier.height(40.dp))
+        SectionHeading("🕰  Clock")
+        Text(
+            "Disciplines this device's own clock against an NTP server, without " +
+                "changing the system time, so that devices using the same server agree.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(
+            value = shownNtpServer,
+            onValueChange = { ntpServer = it; onNtpServerChange(it) },
+            label = { Text("NTP server") },
+            placeholder = { Text("ntp.example.com") },
+            singleLine = true,
+            enabled = !locked,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            when {
+                clockStatus == null -> "Not disciplined"
+                clockStatus.errorNanos == null -> "Polling ${clockStatus.server}: ${clockStatus.samples} replies so far"
+                else -> "Within %.2f ms of ${clockStatus.server}, from ${clockStatus.samples} replies"
+                    .format(clockStatus.errorNanos / 1e6)
+            },
+            style = MaterialTheme.typography.bodySmall,
         )
 
         // ── Screen control ────────────────────────────────────────────────
@@ -717,12 +763,14 @@ private fun AssistantPane(
     wakeUi: WakeWordUiState,
     voiceSettings: VoiceSettings,
     hearthdSettings: HearthdSettings,
+    syncSignalSettings: SyncSignalSettings,
     locked: Boolean,
     onWakeEnabledChange: (Boolean) -> Unit,
     onWakeModelChange: (WakeWordModel) -> Unit,
     onWakeThresholdChange: (Float) -> Unit,
     onRequestPermission: () -> Unit,
     onVoiceEnabledChange: (Boolean) -> Unit,
+    onSyncSignalLevelChange: (Int) -> Unit,
     onBaseUrlChange: (String) -> Unit,
     onPipelineChange: (String) -> Unit,
     onTest: suspend (VoiceSettings) -> String,
@@ -856,6 +904,20 @@ private fun AssistantPane(
                 color = MaterialTheme.colorScheme.error,
             )
         }
+        Spacer(Modifier.height(24.dp))
+
+        Text("Sync signal level ${syncSignalSettings.levelDb} dB", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "When several kiosks hear the same request, each plays a quiet hiss for a " +
+                "few seconds so hearthd can tell which one is closest.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Slider(
+            value = syncSignalSettings.levelDb.toFloat(),
+            onValueChange = { onSyncSignalLevelChange(it.roundToInt()) },
+            valueRange = SyncSignalSettings.LEVEL_RANGE.first.toFloat()..SyncSignalSettings.LEVEL_RANGE.last.toFloat(),
+            enabled = !locked,
+        )
 
         // ── Home Assistant ────────────────────────────────────────────────
         Spacer(Modifier.height(40.dp))

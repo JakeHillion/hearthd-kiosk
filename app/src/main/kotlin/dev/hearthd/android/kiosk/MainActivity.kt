@@ -153,6 +153,7 @@ class MainActivity : ComponentActivity() {
                             nowPlaying = snapcastNowPlaying,
                             managed = managed,
                             screenPower = app.screenPower,
+                            clock = app.clock,
                             onRequestMicPermission = { requestMic.launch(Manifest.permission.RECORD_AUDIO) },
                             onTestVoice = ::testVoiceConnection,
                             onClose = { showSettings = false },

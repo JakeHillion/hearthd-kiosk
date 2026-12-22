@@ -1,6 +1,7 @@
 package dev.hearthd.android.kiosk.voice
 
 import dev.hearthd.android.kiosk.audio.Microphone
+import dev.hearthd.android.kiosk.clock.UserspaceClock
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -12,12 +13,18 @@ import java.io.IOException
 
 /**
  * One spoken request, from wake word to spoken reply. hearthd hears it first:
- * the kiosk uploads its microphone audio and shows the transcript as it forms.
- * The final transcript goes to Home Assistant, which acts on it and replies.
+ * the kiosk uploads its microphone audio, plays a sync code while hearthd asks
+ * for one, and shows the transcript as it forms. If hearthd picks this kiosk to
+ * answer, the final transcript goes to Home Assistant, which acts on it and
+ * replies.
  */
 class VoiceTurn(
     private val hearthd: HearthdVoiceClient,
     private val assistant: HomeAssistantAssist,
+    private val syncCodePlayer: SyncCodePlayer,
+    private val syncSignalLevelDb: Int,
+    /** The time on the disciplined clock at which sample n of the audio was captured, when known. */
+    private val capturedAt: (Long) -> UserspaceClock.Reading?,
 ) {
     /** Run the turn over [audio], a [Microphone.stream]. */
     fun run(audio: Flow<ShortArray>): Flow<VoiceEvent> = flow {
@@ -43,13 +50,15 @@ class VoiceTurn(
                 emit(VoiceEvent.Heard)
                 emitAll(assistant.respond(outcome.text))
             }
+            ExchangeStatus.State.LOST -> emit(VoiceEvent.Dismissed)
             else -> emit(VoiceEvent.Failed("hearthd couldn't transcribe the request"))
         }
     }
 
     /**
-     * Upload [blocks] to exchange [id] for as long as hearthd is listening.
-     * Returns the first status that says to stop.
+     * Upload [blocks] to exchange [id] for as long as hearthd is listening,
+     * which can be a few seconds past the end of the request while it works out
+     * which kiosk is closest. Returns the first status that says to stop.
      */
     private suspend fun FlowCollector<VoiceEvent>.upload(
         id: String,
@@ -59,12 +68,27 @@ class VoiceTurn(
         // the wake word was detected, which is the stream's first block.
         var segment = blocks.next()
         var sent = 0L
-        var status = hearthd.upload(id, sent, segment)
-        while (status.state == ExchangeStatus.State.LISTENING) {
-            emit(VoiceEvent.Transcript(status.text))
-            sent += segment.size
-            segment = nextSegment(blocks)
-            status = hearthd.upload(id, sent, segment)
+        var status = hearthd.upload(id, sent, segment, capturedAt(sent))
+        var playing: String? = null
+        try {
+            while (status.state == ExchangeStatus.State.LISTENING) {
+                emit(VoiceEvent.Transcript(status.text))
+                val code = status.code
+                if (code?.id != playing) {
+                    playing = code?.id
+                    if (code == null) {
+                        syncCodePlayer.stop()
+                    } else {
+                        syncCodePlayer.play(code.index, syncSignalLevelDb)
+                        hearthd.codeStarted(id, code.id)
+                    }
+                }
+                sent += segment.size
+                segment = nextSegment(blocks)
+                status = hearthd.upload(id, sent, segment, capturedAt(sent))
+            }
+        } finally {
+            syncCodePlayer.stop()
         }
         return status
     }

@@ -2,6 +2,7 @@ package dev.hearthd.android.kiosk.audio
 
 import android.annotation.SuppressLint
 import android.media.AudioFormat
+import android.media.AudioTimestamp
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import kotlinx.coroutines.Dispatchers
@@ -13,10 +14,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /**
- * The one microphone stream, captured at 48 kHz. [capture] hands a 16 kHz copy
- * to the wake-word model; [stream] hands the full-rate audio to a voice turn,
- * starting two seconds before the wake word was detected so that the turn
- * includes it.
+ * The one microphone stream, captured at 48 kHz so that it carries hearthd's
+ * sync codes. [capture] hands a 16 kHz copy to the wake-word model;
+ * [stream] hands the full-rate audio to a voice turn, starting two seconds
+ * before the wake word was detected so that the turn includes it.
  */
 class Microphone {
     private val lock = Any()
@@ -25,6 +26,11 @@ class Microphone {
     private var wake = 0L
     private var capturing = false
     private var tap: SendChannel<ShortArray>? = null
+    /** Where the current [stream] starts in the recording. */
+    private var streamStart = 0L
+    /** The latest frame of the recording whose capture time is known, and that time. */
+    private var stampFrame = 0L
+    private var stampNanos: Long? = null
 
     /**
      * Record until cancelled, calling [onFrame] with each 80 ms of audio at
@@ -47,15 +53,23 @@ class Microphone {
         val decimator = Decimator()
         val block = ShortArray(BLOCK_SAMPLES)
         val frame = ShortArray(BLOCK_SAMPLES / Decimator.FACTOR)
+        val stamp = AudioTimestamp()
         try {
             record.startRecording()
             synchronized(lock) {
                 history.fill(0)
                 captured = 0
                 wake = 0
+                stampNanos = null
                 capturing = true
             }
             while (isActive && readFully(record, block)) {
+                if (record.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+                    synchronized(lock) {
+                        stampFrame = stamp.framePosition
+                        stampNanos = stamp.nanoTime
+                    }
+                }
                 publish(block)
                 decimator.process(block, frame)
                 onFrame(frame)
@@ -80,6 +94,16 @@ class Microphone {
     fun markWake() = synchronized(lock) { wake = captured }
 
     /**
+     * When sample [sample] of the current [stream] was captured, by
+     * [System.nanoTime], as Android's audio timestamps say; null on a device
+     * that gives none.
+     */
+    fun capturedAt(sample: Long): Long? = synchronized(lock) {
+        val nanos = stampNanos ?: return null
+        nanos + (streamStart + sample - stampFrame) * 1_000_000_000L / SAMPLE_RATE
+    }
+
+    /**
      * The two seconds before the last [markWake] as one block, then everything
      * since with no gap, at [SAMPLE_RATE]. Silence stands in for any of those
      * two seconds that predate the recording. Completes when the recording
@@ -91,6 +115,7 @@ class Microphone {
             if (capturing) {
                 val start = wake - PRE_ROLL_SAMPLES
                 check(captured - start <= HISTORY_SAMPLES) { "The wake word is no longer buffered" }
+                streamStart = start
                 blocks.trySend(held(start, wake))
                 if (captured > wake) blocks.trySend(held(wake, captured))
                 tap = blocks

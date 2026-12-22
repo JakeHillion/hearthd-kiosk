@@ -32,7 +32,8 @@ internal class Decimator {
 
         // Everything from 8 kHz up would alias into the 16 kHz output. This
         // Blackman-windowed sinc is at half amplitude at 7 kHz, passing audio
-        // below about 5.6 kHz untouched and closing by about 8.4 kHz.
+        // below about 5.6 kHz untouched and closing by about 8.4 kHz, so the
+        // sync codes at 8.25 kHz and above never reach the wake-word model.
         private const val TAPS = 97
         private const val CUTOFF_HZ = 7_000.0
 
