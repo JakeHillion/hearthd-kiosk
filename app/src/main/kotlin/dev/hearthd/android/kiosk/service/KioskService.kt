@@ -87,20 +87,20 @@ class KioskService : Service() {
     }
 
     /**
-     * The one `/state` poll. The template it fetches carries the device's
-     * settings as well as the dashboard, so it runs whenever a URL is set, and
-     * only publishes a dashboard when the dashboard is on.
+     * The one `/state` poll, which brings both the dashboard and the device's
+     * settings. It runs once a kiosk has been chosen.
      *
      * The server dictates the cadence (poll() returns the seconds to wait) and
-     * collectLatest restarts the loop when settings change.
+     * collectLatest restarts the loop, from an empty dashboard, when a different
+     * kiosk is chosen.
      */
     private fun runStatePoll() {
         scope.launch {
-            app.settings.dashboard.collectLatest { dash ->
-                if (!dash.configured || !dash.enabled) app.dashboard.clear()
-                if (!dash.configured) return@collectLatest
+            app.settings.hearthd.distinctUntilChanged().collectLatest { hearthd ->
+                app.dashboard.clear()
+                if (!hearthd.configured) return@collectLatest
                 while (true) {
-                    val waitSeconds = app.dashboard.poll(dash.stateUrl, publish = dash.enabled)
+                    val waitSeconds = app.dashboard.poll(hearthd.stateUrl)
                     delay(waitSeconds.toLong() * 1_000L)
                 }
             }

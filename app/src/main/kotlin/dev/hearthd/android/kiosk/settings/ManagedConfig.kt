@@ -7,15 +7,13 @@ import org.json.JSONObject
  * The device configuration that comes from the template's `settings` object.
  * One field per managed domain.
  *
- * Deliberately absent: the dashboard and the update settings. The dashboard's
- * `/state` URL is the address the device is pointed at to *reach* the template,
- * so it can't be dictated by the template it fetches; update cadence stays a
- * local, per-device choice.
+ * Deliberately absent: where hearthd is and the update settings. The first is how
+ * the device reaches the template, so it can't be dictated by the template it
+ * fetches; update cadence stays a local, per-device choice.
  *
  * Missing keys fall back to each domain's built-in default.
  */
 data class ManagedConfig(
-    val hearthd: HearthdSettings = HearthdSettings(),
     val snapcast: SnapcastSettings = SnapcastSettings(),
     val wakeWord: WakeWordSettings = WakeWordSettings(),
     val voice: VoiceSettings = VoiceSettings(),
@@ -23,12 +21,6 @@ data class ManagedConfig(
     companion object {
         /** Parse the template's `settings` object; every field is optional. */
         fun fromJson(obj: JSONObject): ManagedConfig = ManagedConfig(
-            hearthd = obj.optJSONObject("hearthd")?.let { h ->
-                HearthdSettings(
-                    enabled = h.optBoolean("enabled", false),
-                    baseUrl = h.optString("base_url", ""),
-                )
-            } ?: HearthdSettings(),
             snapcast = obj.optJSONObject("snapcast")?.let { s ->
                 SnapcastSettings(
                     enabled = s.optBoolean("enabled", false),

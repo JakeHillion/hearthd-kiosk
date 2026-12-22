@@ -29,10 +29,10 @@ import org.json.JSONObject
 
 /**
  * Room environment: an optional [name] heading over an optional [temperature] and
- * an optional [humidity], each reading a slot fed from state (a bare number, e.g.
- * `{"$": "sensors.lounge.temp_c"}`). The two are independent — the widget shows
- * whichever resolve to a number, and a muted dash when neither does, so a template
- * can carry just one.
+ * an optional [humidity], each bound to the `measured_value` of a hearthd cluster,
+ * in hundredths of a degree or a percent. The two are independent — the widget
+ * shows whichever resolve to a number, and a muted dash when neither does, so a
+ * template can carry just one.
  *
  * Each reading is tinted by its own value so the room reads at a glance rather
  * than needing the number parsed: temperature runs cool-blue → warm-red across a
@@ -54,12 +54,12 @@ data class EnvironmentWidget(
 ) : Widget {
     @Composable
     override fun Render(state: JSONObject, modifier: Modifier) {
-        val tempC = temperature?.resolveDouble(state)
-        val humidityPct = humidity?.resolveDouble(state)
+        val tempC = temperature?.resolveDouble(state)?.let { it / 100 }
+        val humidityPct = humidity?.resolveDouble(state)?.let { it / 100 }
 
         val values = buildList<Pair<String, String>> {
-            if (tempC != null) add(tempC.toString() + "°" to "🌡 Temperature")
-            if (humidityPct != null) add(humidityPct.toString() + "%" to "💧 Humidity")
+            if (tempC != null) add(tenths(tempC) + "°" to "🌡 Temperature")
+            if (humidityPct != null) add(tenths(humidityPct) + "%" to "💧 Humidity")
         }
         val nameText = name.takeIf { it.isNotBlank() }
 
@@ -131,10 +131,10 @@ data class EnvironmentWidget(
                         )
                     } else {
                         tempC?.let {
-                            Reading("🌡", "$it°", "Temperature", temperatureColor(it), scale)
+                            Reading("🌡", "${tenths(it)}°", "Temperature", temperatureColor(it), scale)
                         }
                         humidityPct?.let {
-                            Reading("💧", "$it%", "Humidity", humidityColor(it), scale)
+                            Reading("💧", "${tenths(it)}%", "Humidity", humidityColor(it), scale)
                         }
                     }
                 }
@@ -150,6 +150,8 @@ data class EnvironmentWidget(
         )
     }
 }
+
+private fun tenths(value: Double): String = "%.1f".format(value)
 
 /** One tinted reading: the coloured value with a muted glyph + label beneath it. */
 @Composable

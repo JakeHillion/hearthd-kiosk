@@ -4,8 +4,9 @@ import org.json.JSONObject
 
 /**
  * A template field value that is either a literal (baked into the template) or a
- * slot bound to the live [state] blob. Slots are written as a single-key object
- * `{"$": "dotted.path"}`; anything else is a literal.
+ * slot bound to the live [state] blob. Slots are written as a single-key object,
+ * `{"$": "dotted.path"}` for the value at the path or `{"$@": "dotted.path"}` for
+ * the value along with the path; anything else is a literal.
  *
  * This is what lets a state-only change re-render in place: the template tree is
  * parsed once, and each [Ref] is re-resolved against the current state on every
@@ -15,24 +16,37 @@ sealed interface Binding {
     /** A constant value carried by the template itself. */
     data class Literal(val value: Any?) : Binding
 
-    /** A slot resolved from state by dotted path, e.g. `weather.here`. */
+    /** A slot resolved from state by dotted path, e.g. `hallway_light.endpoints`. */
     data class Ref(val path: String) : Binding
+
+    /**
+     * A slot resolved to `{"key": path, "value": …}`, for a widget that needs the
+     * name of what it is bound to as well, to command it. The value is null when
+     * the path isn't present.
+     */
+    data class KeyedRef(val path: String) : Binding
 
     /** Resolve to the underlying value, or null if a [Ref] path isn't present. */
     fun resolve(state: JSONObject): Any? = when (this) {
         is Literal -> value.takeUnless { it == JSONObject.NULL }
         is Ref -> resolvePath(state, path)
+        is KeyedRef -> JSONObject()
+            .put("key", path)
+            .put("value", resolvePath(state, path) ?: JSONObject.NULL)
     }
 
     companion object {
         /**
          * Interpret a raw JSON field value: a lone `{"$": "path"}` object is a
-         * [Ref]; everything else (including other objects) is a [Literal].
+         * [Ref] and a lone `{"$@": "path"}` a [KeyedRef]; everything else
+         * (including other objects) is a [Literal].
          */
         fun of(value: Any?): Binding {
             if (value is JSONObject && value.length() == 1) {
                 val ref = value.opt("\$")
                 if (ref is String) return Ref(ref)
+                val keyedRef = value.opt("\$@")
+                if (keyedRef is String) return KeyedRef(keyedRef)
             }
             return Literal(value)
         }

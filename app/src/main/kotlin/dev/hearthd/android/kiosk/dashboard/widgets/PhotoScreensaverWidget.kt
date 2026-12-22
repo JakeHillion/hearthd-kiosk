@@ -40,6 +40,7 @@ import coil3.compose.AsyncImagePainter
 import dev.hearthd.android.kiosk.dashboard.Binding
 import dev.hearthd.android.kiosk.dashboard.ScreensaverScaffold
 import dev.hearthd.android.kiosk.dashboard.Widget
+import dev.hearthd.android.kiosk.dashboard.number
 import dev.hearthd.android.kiosk.dashboard.parseWidget
 import dev.hearthd.android.kiosk.dashboard.resolveObject
 import dev.hearthd.android.kiosk.dashboard.resolveString
@@ -71,8 +72,8 @@ import kotlin.math.roundToInt
  *    with the real sun. [rotateSeconds] is unused here.
  *
  * Everything dynamic comes from state: [photos] is a slot, [weather] the same
- * `{temp_c, condition}` object the weather widget reads, [timezone] a live IANA
- * id, and [sun] a `{elevation, azimuth}` object (degrees). The overlay's layout
+ * weather node the weather widget reads, [timezone] a live IANA id, and [sun] a
+ * hearthd `SunPosition` cluster (tenths of a degree). The overlay's layout
  * and formatting are fixed. With no photos configured it falls back to the
  * overlay on black, still dimming the dashboard while idle.
  *
@@ -181,8 +182,8 @@ data class PhotoScreensaverWidget(
         if (frames.isEmpty()) return
 
         val sunData = sun.resolveObject(state)
-        val elevation = sunData?.optDouble("elevation")?.takeUnless { it.isNaN() }
-        val azimuth = sunData?.optDouble("azimuth")?.takeUnless { it.isNaN() }
+        val elevation = sunData?.number("elevation")?.let { it / 10 }
+        val azimuth = sunData?.number("azimuth")?.let { it / 10 }
         val frame = if (elevation != null && azimuth != null) {
             frames.nearestTo(elevation, azimuth)
         } else {
@@ -280,10 +281,8 @@ data class PhotoScreensaverWidget(
                     )
                 }
 
-                val data = weather.resolveObject(state)
-                val tempC = data?.optDouble("temp_c")?.takeUnless { it.isNaN() }
-                val condition = data?.optString("condition").orEmpty()
-                if (tempC != null || condition.isNotBlank()) {
+                val (tempC, condition) = weather.resolveWeather(state)
+                if (tempC != null || condition != null) {
                     Row(
                         modifier = Modifier.alignBy(LastBaseline),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -422,16 +421,4 @@ private fun NowPlayingOverlay(nowPlaying: NowPlaying, modifier: Modifier = Modif
             )
         }
     }
-}
-
-/** Placeholder icon: map a condition string to an emoji until real icons land. */
-private fun conditionGlyph(condition: String): String = when (condition.lowercase()) {
-    "clear", "sunny", "clear_night" -> "☀️"
-    "partly_cloudy", "partlycloudy" -> "⛅"
-    "cloudy", "overcast" -> "☁️"
-    "rain", "rainy", "showers" -> "🌧️"
-    "snow", "snowy" -> "❄️"
-    "fog", "foggy", "mist" -> "🌫️"
-    "thunderstorm", "storm" -> "⛈️"
-    else -> "🌡️"
 }
