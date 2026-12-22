@@ -34,15 +34,14 @@ data class DashboardUiState(
  * verified against the requested sha256 before it's parsed.
  *
  * This is the kiosk's only reader of `/state`. The template body carries both
- * the widget tree and the `settings` blob that template control persists, so a
+ * the widget tree and the `settings` blob the device is configured from, so a
  * second poller for the settings would be fetching bytes this one already has,
  * on a lifetime of its own — [onTemplate] hands the verified body to that
  * consumer instead. Hash-gating the body fetch is safe for it too: the document
  * is content-addressed, so an unchanged hash means unchanged settings.
  */
 class DashboardController(
-    private val onTemplate: suspend (json: String, refreshIntervalSeconds: Int) -> Unit =
-        { _, _ -> },
+    private val onTemplate: suspend (json: String) -> Unit = {},
 ) {
     private val templates = TemplateClient()
     private val runLock = Mutex()
@@ -88,7 +87,7 @@ class DashboardController(
                 .coerceIn(MIN_REFRESH_SECONDS, MAX_REFRESH_SECONDS)
             // Settings come from the verified body alone, so a template the
             // dashboard can't draw still applies them.
-            onTemplate(json, interval)
+            onTemplate(json)
             if (publish) {
                 val current = _state.value
                 val template =

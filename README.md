@@ -134,8 +134,8 @@ sits inert. Migrate a device once:
     adb shell cmd package set-home-activity dev.hearthd.android.kiosk/.MainActivity
     adb uninstall dev.hearthd.android.portal
 
-Settings don't carry over — they live in the old app's data directory — so
-re-enter them under **Settings**, and re-grant microphone access if you use
+Settings don't carry over — they live in the old app's data directory — so set
+the State URL again under **Settings → Display**, and re-grant microphone access if you use
 wake-word detection.
 
 ## Release channels

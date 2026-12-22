@@ -12,7 +12,6 @@ import dev.hearthd.android.kiosk.audio.Microphone
 import dev.hearthd.android.kiosk.dashboard.DashboardController
 import dev.hearthd.android.kiosk.net.Http
 import dev.hearthd.android.kiosk.screen.ScreenPowerController
-import dev.hearthd.android.kiosk.settings.ManagedSettingsController
 import dev.hearthd.android.kiosk.settings.SettingsRepository
 import dev.hearthd.android.kiosk.snapcast.SnapcastController
 import dev.hearthd.android.kiosk.snapcast.SnapcastVolumeSync
@@ -20,7 +19,7 @@ import dev.hearthd.android.kiosk.voice.VoiceController
 import dev.hearthd.android.kiosk.wakeword.WakeWordDetector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
+import org.json.JSONObject
 
 /**
  * Holds the objects whose lifetime is the process rather than the screen.
@@ -41,23 +40,14 @@ class KioskApp : Application(), SingletonImageLoader.Factory {
     val settings: SettingsRepository by lazy { SettingsRepository(this) }
 
     /**
-     * Template control: persists the `settings` blob out of whatever body the
-     * dashboard poll last verified.
-     */
-    val managed: ManagedSettingsController by lazy {
-        ManagedSettingsController(saveConfig = { settings.setManagedCache(it) })
-    }
-
-    /**
      * The polled dashboard template and state, and the kiosk's only reader of
-     * `/state`. Its template body feeds [managed] too, but only while the device
-     * has opted into template control — otherwise the blob it persists would be
-     * overlaid the moment someone turned the setting on.
+     * `/state`. The template body also carries the device's [settings].
      */
     val dashboard: DashboardController by lazy {
         DashboardController(
-            onTemplate = { json, interval ->
-                if (settings.managedEnabled.first()) managed.accept(json, interval)
+            onTemplate = { json ->
+                val blob = JSONObject(json).optJSONObject("settings") ?: JSONObject()
+                settings.setManagedCache(blob.toString())
             },
         )
     }
