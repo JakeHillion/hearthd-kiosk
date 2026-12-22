@@ -87,27 +87,18 @@ class KioskService : Service() {
     }
 
     /**
-     * The one `/state` poll. It serves the dashboard and template control alike,
-     * since both read the same content-addressed document — so it runs while
-     * either wants it, and only publishes a dashboard when the dashboard is on.
+     * The one `/state` poll. The template it fetches carries the device's
+     * settings as well as the dashboard, so it runs whenever a URL is set, and
+     * only publishes a dashboard when the dashboard is on.
      *
      * The server dictates the cadence (poll() returns the seconds to wait) and
-     * collectLatest restarts the loop when settings change, clearing whatever is
-     * held when both consumers are switched off.
+     * collectLatest restarts the loop when settings change.
      */
     private fun runStatePoll() {
         scope.launch {
-            combine(
-                app.settings.dashboard,
-                app.settings.managedEnabled,
-            ) { dash, managed -> dash to managed }.collectLatest { (dash, managed) ->
-                if (!dash.configured || (!dash.enabled && !managed)) {
-                    app.dashboard.clear()
-                    app.managed.clear()
-                    return@collectLatest
-                }
-                if (!dash.enabled) app.dashboard.clear()
-                if (!managed) app.managed.clear()
+            app.settings.dashboard.collectLatest { dash ->
+                if (!dash.configured || !dash.enabled) app.dashboard.clear()
+                if (!dash.configured) return@collectLatest
                 while (true) {
                     val waitSeconds = app.dashboard.poll(dash.stateUrl, publish = dash.enabled)
                     delay(waitSeconds.toLong() * 1_000L)

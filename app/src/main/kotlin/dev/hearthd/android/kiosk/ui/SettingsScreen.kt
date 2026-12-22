@@ -56,9 +56,6 @@ import dev.hearthd.android.kiosk.settings.Channel
 import dev.hearthd.android.kiosk.settings.DashboardSettings
 import dev.hearthd.android.kiosk.settings.HearthdSettings
 import dev.hearthd.android.kiosk.settings.INTERVAL_STOPS
-import dev.hearthd.android.kiosk.settings.ManagedSettingsController
-import dev.hearthd.android.kiosk.settings.ManagedStatus
-import dev.hearthd.android.kiosk.settings.ManagedUiState
 import dev.hearthd.android.kiosk.settings.SettingsRepository
 import dev.hearthd.android.kiosk.settings.SnapcastSettings
 import dev.hearthd.android.kiosk.snapcast.NowPlayingStatus
@@ -70,7 +67,6 @@ import dev.hearthd.android.kiosk.snapcast.SnapcastUiState
 import dev.hearthd.android.kiosk.snapcast.SnapcastVolumeSync
 import dev.hearthd.android.kiosk.snapcast.VolumeSyncStatus
 import dev.hearthd.android.kiosk.snapcast.VolumeSyncUiState
-import dev.hearthd.android.kiosk.settings.THRESHOLD_RANGE
 import dev.hearthd.android.kiosk.settings.UpdateSettings
 import dev.hearthd.android.kiosk.settings.VoiceSettings
 import dev.hearthd.android.kiosk.settings.WakeWordSettings
@@ -79,7 +75,6 @@ import dev.hearthd.android.kiosk.update.UpdateController
 import dev.hearthd.android.kiosk.update.UpdateStatus
 import dev.hearthd.android.kiosk.update.UpdateUiState
 import dev.hearthd.android.kiosk.wakeword.WakeWordDetector
-import dev.hearthd.android.kiosk.wakeword.WakeWordModel
 import dev.hearthd.android.kiosk.wakeword.WakeWordStatus
 import dev.hearthd.android.kiosk.wakeword.WakeWordUiState
 import kotlinx.coroutines.launch
@@ -87,7 +82,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlin.math.roundToInt
 
 /** Sections shown in the settings navigation rail. */
-private enum class SettingsSection { MANAGED, DISPLAY, AUDIO, UPDATES, ASSISTANT, DEVICE_INFO, SENSORS }
+private enum class SettingsSection { DISPLAY, AUDIO, UPDATES, ASSISTANT, DEVICE_INFO, SENSORS }
 
 /** Root settings screen: a navigation rail with sections. */
 @Composable
@@ -99,7 +94,6 @@ fun SettingsScreen(
     snapcast: SnapcastController,
     volumeSync: SnapcastVolumeSync,
     nowPlaying: SnapcastNowPlaying,
-    managed: ManagedSettingsController,
     screenPower: ScreenPowerController,
     onRequestMicPermission: () -> Unit,
     onTestVoice: suspend (VoiceSettings) -> String,
@@ -110,7 +104,8 @@ fun SettingsScreen(
     val wakeSettings by settingsRepo.wakeWord.collectAsStateWithLifecycle(initialValue = WakeWordSettings())
     val wakeUi by wakeWord.state.collectAsStateWithLifecycle()
     val voiceSettings by settingsRepo.voice.collectAsStateWithLifecycle(initialValue = VoiceSettings())
-    val dashboardSettings by settingsRepo.dashboard.collectAsStateWithLifecycle(initialValue = DashboardSettings())
+    // Null until loaded: the State URL field keeps whatever it is first given.
+    val dashboardSettings by settingsRepo.dashboard.collectAsStateWithLifecycle(initialValue = null)
     val dashboardUi by dashboard.state.collectAsStateWithLifecycle()
     val hearthdSettings by settingsRepo.hearthd.collectAsStateWithLifecycle(initialValue = HearthdSettings())
     val snapcastSettings by settingsRepo.snapcast.collectAsStateWithLifecycle(initialValue = SnapcastSettings())
@@ -119,17 +114,10 @@ fun SettingsScreen(
     // Watching this is itself what brings the metadata link up — it runs for
     // whoever is looking, and while this pane is open that's us.
     val nowPlayingUi by nowPlaying.state.collectAsStateWithLifecycle()
-    val managedEnabled by settingsRepo.managedEnabled.collectAsStateWithLifecycle(initialValue = false)
-    val managedUi by managed.state.collectAsStateWithLifecycle()
     val screenPowerUi by screenPower.state.collectAsStateWithLifecycle()
     val screenPowerAdmin = screenPower.admin
     val scope = rememberCoroutineScope()
     var section by rememberSaveable { mutableStateOf(SettingsSection.DISPLAY) }
-
-    // With template control on, the other panes are template-driven and render
-    // read-only — except the dashboard State URL, which is the template's own
-    // address (see the `locked` flag threaded into each pane).
-    val locked = managedEnabled
 
     Row(modifier = Modifier.fillMaxSize()) {
         NavigationRail {
@@ -140,12 +128,6 @@ fun SettingsScreen(
                 onClick = onClose,
                 icon = { Text("←") },
                 label = { Text(stringResource(R.string.settings_close)) },
-            )
-            NavigationRailItem(
-                selected = section == SettingsSection.MANAGED,
-                onClick = { section = SettingsSection.MANAGED },
-                icon = { Text("☁") },
-                label = { Text(stringResource(R.string.settings_managed)) },
             )
             NavigationRailItem(
                 selected = section == SettingsSection.DISPLAY,
@@ -188,37 +170,23 @@ fun SettingsScreen(
             )
         }
         when (section) {
-            SettingsSection.MANAGED -> ManagedPane(
-                enabled = managedEnabled,
-                stateUrl = dashboardSettings.stateUrl,
-                ui = managedUi,
-                onEnabledChange = { scope.launch { settingsRepo.setManagedEnabled(it) } },
-                onStateUrlChange = { scope.launch { settingsRepo.setDashboardStateUrl(it) } },
-            )
-            SettingsSection.DISPLAY -> DisplayPane(
-                settings = dashboardSettings,
-                ui = dashboardUi,
-                hearthdSettings = hearthdSettings,
-                screenPower = screenPowerUi,
-                admin = screenPowerAdmin,
-                locked = locked,
-                onEnabledChange = { scope.launch { settingsRepo.setDashboardEnabled(it) } },
-                onStateUrlChange = { scope.launch { settingsRepo.setDashboardStateUrl(it) } },
-                onRefreshNow = { url -> scope.launch { dashboard.poll(url) } },
-                onHearthdEnabledChange = { scope.launch { settingsRepo.setHearthdEnabled(it) } },
-                onHearthdBaseUrlChange = { scope.launch { settingsRepo.setHearthdBaseUrl(it) } },
-            )
+            SettingsSection.DISPLAY -> dashboardSettings?.let { loaded ->
+                DisplayPane(
+                    settings = loaded,
+                    ui = dashboardUi,
+                    hearthdSettings = hearthdSettings,
+                    screenPower = screenPowerUi,
+                    admin = screenPowerAdmin,
+                    onEnabledChange = { scope.launch { settingsRepo.setDashboardEnabled(it) } },
+                    onStateUrlChange = { scope.launch { settingsRepo.setDashboardStateUrl(it) } },
+                    onRefreshNow = { url -> scope.launch { dashboard.poll(url) } },
+                )
+            }
             SettingsSection.AUDIO -> AudioPane(
                 settings = snapcastSettings,
                 ui = snapcastUi,
                 sync = volumeSyncUi,
                 nowPlaying = nowPlayingUi,
-                locked = locked,
-                onEnabledChange = { scope.launch { settingsRepo.setSnapcastEnabled(it) } },
-                onHostChange = { scope.launch { settingsRepo.setSnapcastHost(it) } },
-                onPortChange = { scope.launch { settingsRepo.setSnapcastPort(it) } },
-                onVolumeSyncChange = { scope.launch { settingsRepo.setSnapcastVolumeSync(it) } },
-                onControlPortChange = { scope.launch { settingsRepo.setSnapcastControlPort(it) } },
             )
             SettingsSection.UPDATES -> UpdatesPane(
                 settings = settings,
@@ -233,14 +201,7 @@ fun SettingsScreen(
                 wakeUi = wakeUi,
                 voiceSettings = voiceSettings,
                 hearthdSettings = hearthdSettings,
-                locked = locked,
-                onWakeEnabledChange = { scope.launch { settingsRepo.setWakeEnabled(it) } },
-                onWakeModelChange = { scope.launch { settingsRepo.setWakeModel(it) } },
-                onWakeThresholdChange = { scope.launch { settingsRepo.setWakeThreshold(it) } },
                 onRequestPermission = onRequestMicPermission,
-                onVoiceEnabledChange = { scope.launch { settingsRepo.setVoiceEnabled(it) } },
-                onBaseUrlChange = { scope.launch { settingsRepo.setVoiceBaseUrl(it) } },
-                onPipelineChange = { scope.launch { settingsRepo.setVoicePipeline(it) } },
                 onTest = onTestVoice,
             )
             SettingsSection.DEVICE_INFO -> DeviceInfoPane()
@@ -249,79 +210,20 @@ fun SettingsScreen(
     }
 }
 
-/**
- * Template control: the switch that turns the mode on and the template's address.
- * The address is the dashboard's `/state` URL — the one endpoint the device is
- * pointed at, whose template carries a top-level `settings` blob. Turning the
- * mode on makes that blob drive every other domain (those panes render read-only).
- */
+/** Shown atop the panes whose settings come from the template. */
 @Composable
-private fun ManagedPane(
-    enabled: Boolean,
-    stateUrl: String,
-    ui: ManagedUiState,
-    onEnabledChange: (Boolean) -> Unit,
-    onStateUrlChange: (String) -> Unit,
-) {
-    // Local field state so typing doesn't fight DataStore round-trips; each edit
-    // is still persisted immediately. This is the same setting as the Display
-    // State URL, so mirror its persisted value when not actively editing here.
-    var url by rememberSaveable { mutableStateOf(stateUrl) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-    ) {
-        Text(stringResource(R.string.settings_managed), style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(16.dp))
-
-        // Opt-in toggle.
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.managed_enable), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.managed_enable_summary),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Switch(checked = enabled, onCheckedChange = onEnabledChange)
-        }
-        Spacer(Modifier.height(24.dp))
-
-        // The template address = the dashboard `/state` URL. Stays editable even
-        // with the mode on: it's how the device reaches the template.
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it; onStateUrlChange(it) },
-            label = { Text(stringResource(R.string.managed_url)) },
-            placeholder = { Text("https://home.example.com/state") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            stringResource(R.string.managed_url_summary),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Spacer(Modifier.height(20.dp))
-
-        // Live status of the poller — only meaningful once enabled.
-        if (enabled) {
-            Text(managedStatusLine(ui), style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-/** Banner shown atop every template-driven pane while template control is on. */
-@Composable
-private fun ManagedLockNotice() {
+private fun TemplateNotice() {
     Text(
-        stringResource(R.string.managed_locked_notice),
+        stringResource(R.string.settings_from_template),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.primary,
     )
+    Spacer(Modifier.height(20.dp))
 }
+
+@Composable
+private fun onOff(on: Boolean): String =
+    stringResource(if (on) R.string.settings_on else R.string.settings_off)
 
 @Composable
 private fun DisplayPane(
@@ -330,20 +232,13 @@ private fun DisplayPane(
     hearthdSettings: HearthdSettings,
     screenPower: ScreenPowerUiState,
     admin: DeviceAdmin,
-    locked: Boolean,
     onEnabledChange: (Boolean) -> Unit,
     onStateUrlChange: (String) -> Unit,
     onRefreshNow: (String) -> Unit,
-    onHearthdEnabledChange: (Boolean) -> Unit,
-    onHearthdBaseUrlChange: (String) -> Unit,
 ) {
     // Local field state so typing doesn't fight DataStore round-trips; each edit
-    // is still persisted immediately. When locked the fields are template-driven,
-    // so show the effective value from the flow rather than the stale local buffer.
+    // is still persisted immediately.
     var url by rememberSaveable { mutableStateOf(settings.stateUrl) }
-    var hearthdUrl by rememberSaveable { mutableStateOf(hearthdSettings.baseUrl) }
-    val shownUrl = if (locked) settings.stateUrl else url
-    val shownHearthdUrl = if (locked) hearthdSettings.baseUrl else hearthdUrl
 
     Column(
         modifier = Modifier
@@ -354,11 +249,6 @@ private fun DisplayPane(
         Text(stringResource(R.string.settings_display), style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
 
-        if (locked) {
-            ManagedLockNotice()
-            Spacer(Modifier.height(20.dp))
-        }
-
         // Opt-in toggle.
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.weight(1f)) {
@@ -368,19 +258,18 @@ private fun DisplayPane(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Switch(checked = settings.enabled, onCheckedChange = onEnabledChange, enabled = !locked)
+            Switch(checked = settings.enabled, onCheckedChange = onEnabledChange)
         }
         Spacer(Modifier.height(24.dp))
 
         // The /state endpoint. The template endpoint is derived from it, so the
         // operator only ever configures this one URL.
         OutlinedTextField(
-            value = shownUrl,
+            value = url,
             onValueChange = { url = it; onStateUrlChange(it) },
             label = { Text(stringResource(R.string.dashboard_state_url)) },
             placeholder = { Text("https://home.example.com/state") },
             singleLine = true,
-            enabled = !locked,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(20.dp))
@@ -389,7 +278,7 @@ private fun DisplayPane(
         Text(dashboardStatusLine(ui), style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(16.dp))
 
-        OutlinedButton(onClick = { onRefreshNow(shownUrl) }, enabled = !locked && shownUrl.isNotBlank()) {
+        OutlinedButton(onClick = { onRefreshNow(url) }, enabled = url.isNotBlank()) {
             Text(stringResource(R.string.dashboard_refresh_now))
         }
 
@@ -400,27 +289,9 @@ private fun DisplayPane(
         Spacer(Modifier.height(40.dp))
         SectionHeading(stringResource(R.string.settings_hearthd))
 
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.hearthd_enable), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.hearthd_enable_summary),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Switch(checked = hearthdSettings.enabled, onCheckedChange = onHearthdEnabledChange, enabled = !locked)
-        }
-        Spacer(Modifier.height(24.dp))
-
-        OutlinedTextField(
-            value = shownHearthdUrl,
-            onValueChange = { hearthdUrl = it; onHearthdBaseUrlChange(it) },
-            label = { Text(stringResource(R.string.hearthd_base_url)) },
-            placeholder = { Text("https://hearthd.example.com") },
-            singleLine = true,
-            enabled = !locked,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        TemplateNotice()
+        InfoRow(stringResource(R.string.hearthd_enable), onOff(hearthdSettings.enabled))
+        InfoRow(stringResource(R.string.hearthd_base_url), hearthdSettings.baseUrl)
 
         // ── Screen control ────────────────────────────────────────────────
         Spacer(Modifier.height(40.dp))
@@ -495,23 +366,7 @@ private fun AudioPane(
     ui: SnapcastUiState,
     sync: VolumeSyncUiState,
     nowPlaying: SnapcastNowPlayingUiState,
-    locked: Boolean,
-    onEnabledChange: (Boolean) -> Unit,
-    onHostChange: (String) -> Unit,
-    onPortChange: (Int) -> Unit,
-    onVolumeSyncChange: (Boolean) -> Unit,
-    onControlPortChange: (Int) -> Unit,
 ) {
-    // Local field state so typing doesn't fight DataStore round-trips; each valid
-    // edit is still persisted immediately. When locked the fields are
-    // template-driven, so show the effective value rather than the local buffer.
-    var host by rememberSaveable { mutableStateOf(settings.host) }
-    var port by rememberSaveable { mutableStateOf(settings.port.toString()) }
-    var controlPort by rememberSaveable { mutableStateOf(settings.controlPort.toString()) }
-    val shownHost = if (locked) settings.host else host
-    val shownPort = if (locked) settings.port.toString() else port
-    val shownControlPort = if (locked) settings.controlPort.toString() else controlPort
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -521,48 +376,10 @@ private fun AudioPane(
         Text(stringResource(R.string.settings_audio), style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
 
-        if (locked) {
-            ManagedLockNotice()
-            Spacer(Modifier.height(20.dp))
-        }
-
-        // Opt-in toggle.
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.snapcast_enable), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.snapcast_enable_summary),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Switch(checked = settings.enabled, onCheckedChange = onEnabledChange, enabled = !locked)
-        }
-        Spacer(Modifier.height(24.dp))
-
-        // Server host + port. Nothing connects until a host is set.
-        OutlinedTextField(
-            value = shownHost,
-            onValueChange = { host = it; onHostChange(it) },
-            label = { Text(stringResource(R.string.snapcast_host)) },
-            placeholder = { Text("192.168.1.10") },
-            singleLine = true,
-            enabled = !locked,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(16.dp))
-        OutlinedTextField(
-            value = shownPort,
-            onValueChange = { new ->
-                // Keep only digits; persist when it's a plausible port.
-                port = new.filter { it.isDigit() }.take(5)
-                port.toIntOrNull()?.let { if (it in 1..65535) onPortChange(it) }
-            },
-            label = { Text(stringResource(R.string.snapcast_port)) },
-            placeholder = { Text(SnapcastSettings.DEFAULT_PORT.toString()) },
-            singleLine = true,
-            enabled = !locked,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        TemplateNotice()
+        InfoRow(stringResource(R.string.snapcast_enable), onOff(settings.enabled))
+        InfoRow(stringResource(R.string.snapcast_host), settings.host)
+        InfoRow(stringResource(R.string.snapcast_port), settings.port.toString())
         Spacer(Modifier.height(20.dp))
 
         // Live status of the client subprocess.
@@ -573,30 +390,8 @@ private fun AudioPane(
         }
         Spacer(Modifier.height(24.dp))
 
-        // Volume sync: its own opt-in on top of the client.
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.snapcast_volume_sync), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.snapcast_volume_sync_summary),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Switch(checked = settings.volumeSync, onCheckedChange = onVolumeSyncChange, enabled = !locked)
-        }
-        Spacer(Modifier.height(16.dp))
-        OutlinedTextField(
-            value = shownControlPort,
-            onValueChange = { new ->
-                controlPort = new.filter { it.isDigit() }.take(5)
-                controlPort.toIntOrNull()?.let { if (it in 1..65535) onControlPortChange(it) }
-            },
-            label = { Text(stringResource(R.string.snapcast_control_port)) },
-            placeholder = { Text(SnapcastSettings.DEFAULT_CONTROL_PORT.toString()) },
-            singleLine = true,
-            enabled = !locked,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        InfoRow(stringResource(R.string.snapcast_volume_sync), onOff(settings.volumeSync))
+        InfoRow(stringResource(R.string.snapcast_control_port), settings.controlPort.toString())
         Spacer(Modifier.height(20.dp))
 
         // Live status of the volume link: what the server holds, what the device
@@ -609,9 +404,8 @@ private fun AudioPane(
         }
         Spacer(Modifier.height(24.dp))
 
-        // What the server says is playing on this device's stream. Read-only and
-        // always available, so it has no switch of its own: it runs whenever
-        // something is looking at it.
+        // What the server says is playing on this device's stream. It runs
+        // whenever something is looking at it.
         Text(stringResource(R.string.snapcast_now_playing), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(nowPlayingStatusLine(nowPlaying), style = MaterialTheme.typography.bodyMedium)
@@ -710,33 +504,18 @@ private fun UpdatesPane(
  * voice, then the Home Assistant that answers voice requests. They're grouped
  * because the wake word is what triggers a voice request.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AssistantPane(
     wakeSettings: WakeWordSettings,
     wakeUi: WakeWordUiState,
     voiceSettings: VoiceSettings,
     hearthdSettings: HearthdSettings,
-    locked: Boolean,
-    onWakeEnabledChange: (Boolean) -> Unit,
-    onWakeModelChange: (WakeWordModel) -> Unit,
-    onWakeThresholdChange: (Float) -> Unit,
     onRequestPermission: () -> Unit,
-    onVoiceEnabledChange: (Boolean) -> Unit,
-    onBaseUrlChange: (String) -> Unit,
-    onPipelineChange: (String) -> Unit,
     onTest: suspend (VoiceSettings) -> String,
 ) {
     val scope = rememberCoroutineScope()
-    // Local field state so typing doesn't fight DataStore round-trips; each edit
-    // is still persisted immediately. When locked the fields are template-driven,
-    // so show the effective value rather than the local buffer.
-    var url by rememberSaveable { mutableStateOf(voiceSettings.baseUrl) }
-    var pipeline by rememberSaveable { mutableStateOf(voiceSettings.pipelineId) }
     var testStatus by rememberSaveable { mutableStateOf<String?>(null) }
     var testing by rememberSaveable { mutableStateOf(false) }
-    val shownUrl = if (locked) voiceSettings.baseUrl else url
-    val shownPipeline = if (locked) voiceSettings.pipelineId else pipeline
 
     Column(
         modifier = Modifier
@@ -744,24 +523,14 @@ private fun AssistantPane(
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
     ) {
-        if (locked) {
-            ManagedLockNotice()
-            Spacer(Modifier.height(20.dp))
-        }
+        TemplateNotice()
 
         // ── Wake word (here to stay) ──────────────────────────────────────
         SectionHeading("🎤  ${stringResource(R.string.settings_wake_word)}")
 
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.wake_enable), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.wake_enable_summary),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Switch(checked = wakeSettings.enabled, onCheckedChange = onWakeEnabledChange, enabled = !locked)
-        }
+        InfoRow(stringResource(R.string.wake_enable), onOff(wakeSettings.enabled))
+        InfoRow(stringResource(R.string.wake_model), wakeSettings.model.label)
+        InfoRow(stringResource(R.string.wake_threshold), "%.2f".format(wakeSettings.threshold))
         Spacer(Modifier.height(24.dp))
 
         // Permission prompt, shown only when enabled but the mic isn't granted.
@@ -776,38 +545,6 @@ private fun AssistantPane(
             }
             Spacer(Modifier.height(24.dp))
         }
-
-        // Wake-word model.
-        Text(stringResource(R.string.wake_model), style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WakeWordModel.entries.forEach { model ->
-                FilterChip(
-                    selected = wakeSettings.model == model,
-                    onClick = { onWakeModelChange(model) },
-                    label = { Text(model.label) },
-                    enabled = !locked,
-                )
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-
-        // Sensitivity (detection threshold).
-        Text(
-            "${stringResource(R.string.wake_sensitivity)} ${"%.2f".format(wakeSettings.threshold)}",
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Text(
-            stringResource(R.string.wake_sensitivity_summary),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Slider(
-            value = wakeSettings.threshold,
-            onValueChange = onWakeThresholdChange,
-            valueRange = THRESHOLD_RANGE,
-            enabled = !locked,
-        )
-        Spacer(Modifier.height(24.dp))
 
         // Live status: what the detector is doing plus the current score.
         Text(wakeStatusLine(wakeUi), style = MaterialTheme.typography.bodyMedium)
@@ -828,22 +565,11 @@ private fun AssistantPane(
         Spacer(Modifier.height(40.dp))
         SectionHeading("💬  Voice")
 
-        // Opt-in toggle.
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Voice assistant", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Off by default. After the wake word, hearthd transcribes the request " +
-                        "and Home Assistant answers it.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Switch(checked = voiceSettings.enabled, onCheckedChange = onVoiceEnabledChange, enabled = !locked)
-        }
+        InfoRow("Voice assistant", onOff(voiceSettings.enabled))
         if (voiceSettings.enabled && !wakeSettings.enabled) {
             Spacer(Modifier.height(8.dp))
             Text(
-                "Turn on the wake word above too — it's what starts a request.",
+                "The template turns voice on without the wake word that starts a request.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -851,7 +577,7 @@ private fun AssistantPane(
         if (voiceSettings.enabled && !hearthdSettings.configured) {
             Spacer(Modifier.height(8.dp))
             Text(
-                "Voice needs a hearthd server. Set the hearthd URL under Display.",
+                "Voice needs a hearthd server, and the template doesn't give its URL.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -866,29 +592,8 @@ private fun AssistantPane(
         )
         Spacer(Modifier.height(20.dp))
 
-        // Home Assistant location.
-        OutlinedTextField(
-            value = shownUrl,
-            onValueChange = { url = it; onBaseUrlChange(it) },
-            label = { Text("Home Assistant URL") },
-            placeholder = { Text("https://homeassistant.example.com") },
-            singleLine = true,
-            enabled = !locked,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(16.dp))
-        OutlinedTextField(
-            value = shownPipeline,
-            onValueChange = { pipeline = it; onPipelineChange(it) },
-            label = { Text("Pipeline ID (optional)") },
-            singleLine = true,
-            enabled = !locked,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            "Leave blank to use Home Assistant's preferred pipeline.",
-            style = MaterialTheme.typography.bodySmall,
-        )
+        InfoRow("Home Assistant URL", voiceSettings.baseUrl)
+        InfoRow("Pipeline", voiceSettings.pipelineId.ifBlank { "Home Assistant's preferred" })
         Spacer(Modifier.height(20.dp))
 
         OutlinedButton(
@@ -896,11 +601,11 @@ private fun AssistantPane(
                 scope.launch {
                     testing = true
                     testStatus = null
-                    testStatus = onTest(voiceSettings.copy(baseUrl = shownUrl, pipelineId = shownPipeline))
+                    testStatus = onTest(voiceSettings)
                     testing = false
                 }
             },
-            enabled = !locked && !testing && shownUrl.isNotBlank(),
+            enabled = !testing && voiceSettings.configured,
         ) {
             Text(if (testing) "Testing…" else "Test connection")
         }
@@ -1146,19 +851,6 @@ private fun dashboardStatusLine(ui: DashboardUiState): String {
         DashboardStatus.LOADING -> "Loading…"
         DashboardStatus.LIVE -> "Live · every ${ui.refreshIntervalSeconds}s"
         DashboardStatus.ERROR -> "Error: ${ui.message ?: "unknown error"}"
-    }
-    val updated = ui.lastUpdatedEpochMs?.let {
-        " · updated ${DateUtils.getRelativeTimeSpanString(it)}"
-    } ?: ""
-    return status + updated
-}
-
-private fun managedStatusLine(ui: ManagedUiState): String {
-    val status = when (ui.status) {
-        ManagedStatus.IDLE -> "Idle"
-        ManagedStatus.LOADING -> "Loading…"
-        ManagedStatus.LIVE -> "Live · every ${ui.refreshIntervalSeconds}s"
-        ManagedStatus.ERROR -> "Error: ${ui.message ?: "unknown error"}"
     }
     val updated = ui.lastUpdatedEpochMs?.let {
         " · updated ${DateUtils.getRelativeTimeSpanString(it)}"

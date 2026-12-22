@@ -71,7 +71,6 @@ class MainActivity : ComponentActivity() {
         // dark, so they must be the same instances the service drives.
         val settingsRepo = app.settings
         val dashboard = app.dashboard
-        val managed = app.managed
         val snapcast = app.snapcast
         val volumeSync = app.volumeSync
         val wakeWord = app.wakeWord
@@ -151,7 +150,6 @@ class MainActivity : ComponentActivity() {
                             snapcast = snapcast,
                             volumeSync = volumeSync,
                             nowPlaying = snapcastNowPlaying,
-                            managed = managed,
                             screenPower = app.screenPower,
                             onRequestMicPermission = { requestMic.launch(Manifest.permission.RECORD_AUDIO) },
                             onTestVoice = ::testVoiceConnection,

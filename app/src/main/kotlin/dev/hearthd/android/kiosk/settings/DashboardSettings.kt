@@ -1,9 +1,9 @@
 package dev.hearthd.android.kiosk.settings
 
 /**
- * Dashboard (kiosk UI) preferences. Off by default and inert until a `/state`
- * URL is set: with [enabled] false, or no URL, the app makes no dashboard
- * requests at all and shows the plain fallback surface.
+ * Dashboard (kiosk UI) preferences. The app makes no dashboard requests until a
+ * `/state` URL is set. With [enabled] false it still reads its settings from the
+ * template, but shows the plain fallback surface.
  */
 data class DashboardSettings(
     val enabled: Boolean = false,

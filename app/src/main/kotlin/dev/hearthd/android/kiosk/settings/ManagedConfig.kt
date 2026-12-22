@@ -4,7 +4,7 @@ import dev.hearthd.android.kiosk.wakeword.WakeWordModel
 import org.json.JSONObject
 
 /**
- * The device configuration a template can dictate under "full template control".
+ * The device configuration that comes from the template's `settings` object.
  * One field per managed domain.
  *
  * Deliberately absent: the dashboard and the update settings. The dashboard's
@@ -12,9 +12,7 @@ import org.json.JSONObject
  * so it can't be dictated by the template it fetches; update cadence stays a
  * local, per-device choice.
  *
- * Missing keys fall back to each domain's built-in default rather than the local
- * value: when a device is under template control the template is authoritative,
- * and a locally-set value from before could be stale and surprising.
+ * Missing keys fall back to each domain's built-in default.
  */
 data class ManagedConfig(
     val hearthd: HearthdSettings = HearthdSettings(),
