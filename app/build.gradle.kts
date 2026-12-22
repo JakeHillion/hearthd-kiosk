@@ -91,8 +91,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.4.0")
 
     // Image loading for the photo-frame screensaver. coil-network-okhttp adds
-    // network URL support on the singleton loader and rides the okhttp above, so
-    // no ImageLoader wiring is needed.
+    // network URL support over the okhttp above; KioskApp hands it the shared
+    // client.
     implementation("io.coil-kt.coil3:coil-compose:3.5.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.5.0")
 

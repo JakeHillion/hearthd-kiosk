@@ -27,6 +27,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dev.hearthd.android.kiosk.dashboard.LightController
 import dev.hearthd.android.kiosk.dashboard.LocalLightCommander
+import dev.hearthd.android.kiosk.net.Http
 import dev.hearthd.android.kiosk.nowplaying.LocalNowPlaying
 import dev.hearthd.android.kiosk.nowplaying.NowPlayingService
 import dev.hearthd.android.kiosk.settings.HearthdSettings
@@ -43,7 +44,6 @@ import dev.hearthd.android.kiosk.voice.HomeAssistantAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 
 class MainActivity : ComponentActivity() {
     // The grant lands in onResume, which runs as the dialog closes and is where
@@ -207,7 +207,7 @@ class MainActivity : ComponentActivity() {
     /** Try to authenticate against HA (trusted_networks), returning a status line. */
     private suspend fun testVoiceConnection(settings: VoiceSettings): String =
         runCatching {
-            HomeAssistantAuth(OkHttpClient(), settings.baseUrl).accessToken()
+            HomeAssistantAuth(Http.client, settings.baseUrl).accessToken()
             "Connected — Home Assistant authorized this device"
         }.getOrElse { "Failed: ${it.message}" }
 

@@ -4,8 +4,13 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import dev.hearthd.android.kiosk.audio.Microphone
 import dev.hearthd.android.kiosk.dashboard.DashboardController
+import dev.hearthd.android.kiosk.net.Http
 import dev.hearthd.android.kiosk.screen.ScreenPowerController
 import dev.hearthd.android.kiosk.settings.ManagedSettingsController
 import dev.hearthd.android.kiosk.settings.SettingsRepository
@@ -31,7 +36,7 @@ import kotlinx.coroutines.flow.first
  * the process can be alive with every loop stopped, and that's a legible state
  * rather than an accident.
  */
-class KioskApp : Application() {
+class KioskApp : Application(), SingletonImageLoader.Factory {
     /** Persisted preferences; a DataStore singleton underneath, so shared by all. */
     val settings: SettingsRepository by lazy { SettingsRepository(this) }
 
@@ -96,4 +101,10 @@ class KioskApp : Application() {
     val screenPower: ScreenPowerController by lazy {
         ScreenPowerController(this, dashboard.state)
     }
+
+    /** Coil's loader for every image, fetching over the shared client. */
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { Http.client })) }
+            .build()
 }
