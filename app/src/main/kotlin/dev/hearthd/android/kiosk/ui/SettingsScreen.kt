@@ -1,5 +1,6 @@
 package dev.hearthd.android.kiosk.ui
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.hardware.Sensor
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +80,7 @@ import dev.hearthd.android.kiosk.update.UpdateUiState
 import dev.hearthd.android.kiosk.wakeword.WakeWordDetector
 import dev.hearthd.android.kiosk.wakeword.WakeWordStatus
 import dev.hearthd.android.kiosk.wakeword.WakeWordUiState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlin.math.roundToInt
@@ -204,7 +208,10 @@ fun SettingsScreen(
                 onRequestPermission = onRequestMicPermission,
                 onTest = onTestVoice,
             )
-            SettingsSection.DEVICE_INFO -> DeviceInfoPane()
+            SettingsSection.DEVICE_INFO -> DeviceInfoPane(
+                admin = screenPowerAdmin,
+                deviceOwner = ui.deviceOwner,
+            )
             SettingsSection.SENSORS -> SensorsPane()
         }
     }
@@ -630,7 +637,7 @@ private fun SectionHeading(text: String) {
 }
 
 @Composable
-private fun DeviceInfoPane() {
+private fun DeviceInfoPane(admin: DeviceAdmin, deviceOwner: Boolean) {
     // The licenses page lives under Device (the "About" section), the way most
     // apps nest their open-source notices. A local flag swaps it in and back.
     var showLicenses by rememberSaveable { mutableStateOf(false) }
@@ -691,7 +698,74 @@ private fun DeviceInfoPane() {
         OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }) {
             Text(stringResource(R.string.device_open_settings))
         }
+        Spacer(Modifier.height(24.dp))
+
+        ResetSettings(admin = admin, deviceOwner = deviceOwner)
     }
+}
+
+/**
+ * Puts the app back to how it was when first installed. Device administration
+ * outlives an app's data, and some devices only grant it over ADB, so it is kept
+ * unless asked for.
+ */
+@Composable
+private fun ResetSettings(admin: DeviceAdmin, deviceOwner: Boolean) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var confirming by rememberSaveable { mutableStateOf(false) }
+
+    Text(
+        stringResource(if (deviceOwner) R.string.reset_device_owner else R.string.reset_summary),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Spacer(Modifier.height(8.dp))
+    // Android refuses to clear a device owner's data.
+    OutlinedButton(onClick = { confirming = true }, enabled = !deviceOwner) {
+        Text(stringResource(R.string.reset_kiosk))
+    }
+
+    if (!confirming) return
+    val adminActive = remember { admin.active }
+    var revokeAdmin by rememberSaveable { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Text(stringResource(R.string.reset_confirm_title)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.reset_confirm_text))
+                if (adminActive) {
+                    Spacer(Modifier.height(16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = revokeAdmin, onCheckedChange = { revokeAdmin = it })
+                        Text(stringResource(R.string.reset_revoke_admin))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    scope.launch {
+                        if (revokeAdmin) {
+                            // Revoking finishes in the background, and clearing
+                            // the data kills the app.
+                            admin.revoke()
+                            while (admin.active) delay(50)
+                        }
+                        context.getSystemService(ActivityManager::class.java).clearApplicationUserData()
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.reset_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { confirming = false }) {
+                Text(stringResource(R.string.reset_cancel))
+            }
+        },
+    )
 }
 
 /**
