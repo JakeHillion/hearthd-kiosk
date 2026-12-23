@@ -1,11 +1,15 @@
 package dev.hearthd.android.kiosk.dashboard
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 enum class DashboardStatus { IDLE, LOADING, LIVE, ERROR }
@@ -20,15 +24,15 @@ data class DashboardUiState(
     val templateHash: String? = null,
     val template: Template? = null,
     val state: JSONObject = JSONObject(),
-    val refreshIntervalSeconds: Int = DEFAULT_REFRESH_SECONDS,
     val lastUpdatedEpochMs: Long? = null,
     val message: String? = null,
 )
 
 /**
  * Polls `/state`, and fetches a template body by hash only when the hash changes
- * — one template is held at a time (the current one). Mirrors UpdateController:
- * a single run at a time via [runLock], progress exposed as a [StateFlow].
+ * — one template is held at a time (the current one). hearthd holds each poll
+ * until there is something new, so the next follows at once. Progress is exposed
+ * as a [StateFlow].
  *
  * Content addressing gives integrity for free: the fetched template body is
  * verified against the requested sha256 before it's parsed.
@@ -44,7 +48,7 @@ class DashboardController(
     private val onTemplate: suspend (json: String) -> Unit = {},
 ) {
     private val templates = TemplateClient()
-    private val runLock = Mutex()
+    private val refreshes = Channel<Unit>(Channel.CONFLATED)
 
     private val _state = MutableStateFlow(DashboardUiState())
     val state: StateFlow<DashboardUiState> = _state.asStateFlow()
@@ -53,10 +57,9 @@ class DashboardController(
     // when a poll throws, so a dead server is retried gently, not hammered.
     private var backoffSeconds = MIN_BACKOFF_SECONDS
 
-    // The last URL polled, so a command-triggered nudge can re-poll it without
-    // the caller having to thread the URL back through.
-    @Volatile
-    private var lastStateUrl: String? = null
+    // Identifies the state on show, for hearthd to hold a poll until it differs.
+    // Null asks for an answer straight away.
+    private var etag: String? = null
 
     // The verified body behind the held template, kept so a consumer can be
     // handed it on every poll rather than only when the hash moves. Tracked
@@ -65,18 +68,32 @@ class DashboardController(
     private var templateJson: String? = null
     private var lastHash: String? = null
 
+    /** Poll [stateUrl] until cancelled, starting again whenever [refreshNow] is called. */
+    suspend fun run(stateUrl: String) {
+        refreshes.receiveAsFlow().onStart { emit(Unit) }.collectLatest {
+            etag = null
+            while (true) {
+                delay(poll(stateUrl) * 1_000L)
+            }
+        }
+    }
+
     /**
      * Run one poll cycle against [stateUrl]. Returns the number of seconds to
-     * wait before the next call: the server's clamped `refresh_interval` on
-     * success, or a growing backoff on failure.
+     * wait before the next call: on success none if the server holds requests
+     * and otherwise its clamped `refresh_interval`, or a growing backoff on
+     * failure.
      */
-    suspend fun poll(stateUrl: String): Int = runLock.withLock {
-        lastStateUrl = stateUrl
+    private suspend fun poll(stateUrl: String): Int {
         if (_state.value.template == null) {
             _state.update { it.copy(status = DashboardStatus.LOADING) }
         }
-        try {
-            val response = templates.fetchState(stateUrl)
+        return try {
+            val response = templates.fetchState(stateUrl, etag)
+            if (response == null) {
+                _state.update { it.copy(lastUpdatedEpochMs = System.currentTimeMillis()) }
+                return 0
+            }
             // Reuse the held body while its hash is unchanged; otherwise fetch
             // and verify the new one and swap the single slot.
             val json = templateJson.takeIf { it != null && response.templateHash == lastHash }
@@ -101,14 +118,17 @@ class DashboardController(
                     templateHash = response.templateHash,
                     template = template,
                     state = response.state,
-                    refreshIntervalSeconds = interval,
                     lastUpdatedEpochMs = System.currentTimeMillis(),
                     message = null,
                 )
             }
             backoffSeconds = MIN_BACKOFF_SECONDS
-            interval
+            etag = response.etag
+            if (etag == null) interval else 0
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            etag = null
             _state.update { it.copy(status = DashboardStatus.ERROR, message = e.message) }
             val wait = backoffSeconds
             backoffSeconds = (backoffSeconds * 2).coerceAtMost(MAX_BACKOFF_SECONDS)
@@ -119,19 +139,14 @@ class DashboardController(
     /** Drop the current template and state, e.g. when a different kiosk is chosen. */
     fun clear() {
         backoffSeconds = MIN_BACKOFF_SECONDS
-        lastStateUrl = null
         templateJson = null
         lastHash = null
         _state.value = DashboardUiState()
     }
 
-    /**
-     * Re-poll the last URL immediately, if we've polled at all. Used after a
-     * light command so the confirmed state lands without waiting for the next
-     * scheduled poll. No-op before the first poll or once cleared.
-     */
-    suspend fun refreshNow() {
-        lastStateUrl?.let { poll(it) }
+    /** Ask for the state again now, giving up on any poll that is waiting. */
+    fun refreshNow() {
+        refreshes.trySend(Unit)
     }
 
     companion object {
