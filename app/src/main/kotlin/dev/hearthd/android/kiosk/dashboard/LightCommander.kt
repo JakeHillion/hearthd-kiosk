@@ -5,7 +5,6 @@ import dev.hearthd.android.kiosk.net.Http
 import dev.hearthd.android.kiosk.settings.HearthdSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -20,7 +19,7 @@ import org.json.JSONObject
  *
  * hearthd dispatches commands asynchronously and doesn't return the new state,
  * so callers pair each command with an optimistic UI overlay and rely on the
- * poll (nudged sooner via [LightController]) to confirm. Methods are
+ * poll to confirm. Methods are
  * non-suspending and return immediately — the network happens on a background
  * coroutine.
  */
@@ -51,13 +50,10 @@ val LocalLightCommander = staticCompositionLocalOf<LightCommander> { NoopLightCo
  *
  * [settings] is read afresh on every command so a URL change takes effect without
  * rebuilding this; until a kiosk is chosen, commands are dropped.
- * After each dispatched command it invokes [onCommandSent] (after a short delay)
- * so the host can re-poll `/state` and confirm the change quickly.
  */
 class LightController(
     private val scope: CoroutineScope,
     private val settings: () -> HearthdSettings,
-    private val onCommandSent: suspend () -> Unit,
     private val client: OkHttpClient = Http.client,
 ) : LightCommander {
 
@@ -92,17 +88,12 @@ class LightController(
                     client.newCall(request).execute().use { /* fire-and-forget */ }
                 }
             }
-            // Give the command a beat to take effect, then nudge a re-poll so the
-            // polled state (and any optimistic overlay) reconciles quickly.
-            delay(NUDGE_DELAY_MS)
-            runCatching { onCommandSent() }
         }
     }
 
     private companion object {
         const val MIN_LEVEL = 1
         const val MAX_LEVEL = 254
-        const val NUDGE_DELAY_MS = 1_000L
         val JSON = "application/json".toMediaType()
     }
 }

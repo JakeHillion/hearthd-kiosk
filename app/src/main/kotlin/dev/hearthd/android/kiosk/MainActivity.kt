@@ -85,12 +85,11 @@ class MainActivity : ComponentActivity() {
         val snapcastNowPlaying =
             SnapcastNowPlaying(applicationContext, lifecycleScope, settingsRepo.snapcast)
         val nowPlaying = NowPlayingService(lifecycleScope, listOf(snapcastNowPlaying))
-        // Light control (write path): commands go straight to hearthd, then nudge
-        // a dashboard re-poll so the change is confirmed without waiting a cycle.
+        // Light control (write path): commands go straight to hearthd, and the
+        // dashboard's poll brings back the change.
         val lightCommander = LightController(
             scope = lifecycleScope,
             settings = { hearthdSettings },
-            onCommandSent = { dashboard.refreshNow() },
         )
         lifecycleScope.launch {
             settingsRepo.hearthd.collect { hearthdSettings = it }

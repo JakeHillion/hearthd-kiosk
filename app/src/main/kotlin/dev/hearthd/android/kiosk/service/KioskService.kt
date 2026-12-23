@@ -24,7 +24,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -91,9 +90,8 @@ class KioskService : Service() {
      * The one `/state` poll, which brings both the dashboard and the device's
      * settings. It runs once a kiosk has been chosen.
      *
-     * The server dictates the cadence (poll() returns the seconds to wait) and
-     * collectLatest restarts the loop, from an empty dashboard, when a different
-     * kiosk is chosen.
+     * collectLatest restarts it, from an empty dashboard, when a different kiosk
+     * is chosen.
      */
     private fun runStatePoll() {
         scope.launch {
@@ -101,10 +99,7 @@ class KioskService : Service() {
                 Http.identifyTo(hearthd)
                 app.dashboard.clear()
                 if (!hearthd.configured) return@collectLatest
-                while (true) {
-                    val waitSeconds = app.dashboard.poll(hearthd.stateUrl)
-                    delay(waitSeconds.toLong() * 1_000L)
-                }
+                app.dashboard.run(hearthd.stateUrl)
             }
         }
     }

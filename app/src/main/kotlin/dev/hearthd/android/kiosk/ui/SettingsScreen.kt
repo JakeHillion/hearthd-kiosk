@@ -195,7 +195,7 @@ fun SettingsScreen(
                     settings = loaded,
                     ui = dashboardUi,
                     onSettingsChange = { scope.launch { settingsRepo.setHearthd(it) } },
-                    onRefreshNow = { scope.launch { dashboard.refreshNow() } },
+                    onRefreshNow = { dashboard.refreshNow() },
                 )
             }
             SettingsSection.DISPLAY -> DisplayPane(
@@ -1011,7 +1011,7 @@ private fun dashboardStatusLine(ui: DashboardUiState): String {
     val status = when (ui.status) {
         DashboardStatus.IDLE -> "Idle"
         DashboardStatus.LOADING -> "Loading…"
-        DashboardStatus.LIVE -> "Live · every ${ui.refreshIntervalSeconds}s"
+        DashboardStatus.LIVE -> "Live"
         DashboardStatus.ERROR -> "Error: ${ui.message ?: "unknown error"}"
     }
     val updated = ui.lastUpdatedEpochMs?.let {
